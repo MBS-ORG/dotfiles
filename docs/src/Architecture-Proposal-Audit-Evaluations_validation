@@ -1,6 +1,6 @@
 ## Architecture-Proposal-Audit-Evaluations_validation
 
-This 4th generated archtecture planing Reports. 
+This 4th generated archtecture planing Reports.
 
 ## Evaluating the 3 reports
 
@@ -35,7 +35,7 @@ So the actual current model is closer to `main → staging → machine/<host>` t
 
 I'd flag this as the single biggest missing piece across all three docs: before adopting a "v2" architecture, it's worth deciding explicitly whether `machine/*` + `staging` is *evolved* into the new model or *replaced* by it — right now the proposal reads as if starting from zero.
 
-A smaller but real hygiene find: `scripts/bootstrap.sh` and `README.md` both hardcode `https://github.com/Sabir-test/dotfiles.git` as the clone URL, while the repo actually lives at `MBS-ORG/dotfiles`. Worth folding into Phase 1 cleanup alongside the `.omo`/`.opencode` removal.
+A smaller but real hygiene find: `scripts/bootstrap.sh` and `README.md` both hardcode `https://github.com/MBS-ORG/dotfiles.git` as the clone URL, while the repo actually lives at `MBS-ORG/dotfiles`. Worth folding into Phase 1 cleanup alongside the `.omo`/`.opencode` removal.
 
 ## My recommendation for the final architecture
 
@@ -55,7 +55,7 @@ Linux  WSL   Windows
 
 1. **Freeze the architecture as ADRs first** (Report 3's Phase 0) — state model, host manifest schema, branch policy, security boundaries. Don't write more scripts before this is written down; you already have three docs' worth of conflicting assumptions to reconcile.
 2. **Decide `machine/*`+`staging` vs. new host branches** — explicitly. Don't let this stay implicit; it's the fork in the road every other decision depends on.
-3. **Repo hygiene pass** (cheap, do it now regardless of the above): remove tracked `.omo/`/`.opencode/`, fix the hardcoded `Sabir-test` repo URL, dedupe the Audit file, and collapse `ci.yml`/`validate.yml` into one PR-gate workflow with `comprehensive.yml` staying as the scheduled/matrix job.
+3. **Repo hygiene pass** (cheap, do it now regardless of the above): remove tracked `.omo/`/`.opencode/`, fix the hardcoded `MBS-ORG` repo URL, dedupe the Audit file, and collapse `ci.yml`/`validate.yml` into one PR-gate workflow with `comprehensive.yml` staying as the scheduled/matrix job.
 4. **Add the host manifest** (`hosts/<id>/host.yaml` with explicit `platform` + `environment: native|wsl|vm`) — this single change fixes the WSL-detection flaw Report 2 found and gives you a real composition point for `common + platform + host`.
 5. **Build `dotctl` as a thin wrapper around what you have**, not a rewrite — `plan`/`diff` can start as glorified `git status` + `stow -n` dry-runs; `apply` calls your existing `stow.sh`/`validate.sh`. Idempotency and drift-detection get added incrementally.
 6. Only after 1–5 are stable: revisit whether battery/udev-triggered sync is worth the complexity, or whether a systemd timer (every 15–30 min) covers 90% of the value for a fraction of the edge cases.

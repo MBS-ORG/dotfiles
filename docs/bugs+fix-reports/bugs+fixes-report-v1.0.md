@@ -106,17 +106,17 @@ Multiple files reference different GitHub organizations:
 |------|------|-----|
 | `README.md` | 8 | `mbs-org/dotfiles` |
 | `scripts/bootstrap.sh` | 12 | `mbs-org/dotfiles.git` |
-| `scripts/deploy.sh` | 3, 13 | `Sabir-test/dotfiles` |
-| `SCOPE.md` | 46, 49 | `Sabir-test/dotfiles` |
+| `scripts/deploy.sh` | 3, 13 | `MBS-ORG/dotfiles` |
+| `SCOPE.md` | 46, 49 | `MBS-ORG/dotfiles` |
 | `docs/BOOTSTRAP.md` | 12, 18 | `mbs-org/dotfiles` |
-| `GITOPS-WORKFLOW.md` | 80 | `Sabir-test/dotfiles` |
+| `GITOPS-WORKFLOW.md` | 80 | `MBS-ORG/dotfiles` |
 
 **Impact:** One-line install commands will fail if only one org has the repo.
 
-**Suggested Fix:** Standardize all URLs to `Sabir-test/dotfiles` (the canonical remote per AGENTS.md). Files to change:
-- `README.md:8` — `mbs-org/dotfiles` → `Sabir-test/dotfiles`
-- `scripts/bootstrap.sh:12` — `mbs-org/dotfiles.git` → `Sabir-test/dotfiles.git`
-- `docs/BOOTSTRAP.md:12,18` — `mbs-org/dotfiles` → `Sabir-test/dotfiles`
+**Suggested Fix:** Standardize all URLs to `MBS-ORG/dotfiles` (the canonical remote per AGENTS.md). Files to change:
+- `README.md:8` — `mbs-org/dotfiles` → `MBS-ORG/dotfiles`
+- `scripts/bootstrap.sh:12` — `mbs-org/dotfiles.git` → `MBS-ORG/dotfiles.git`
+- `docs/BOOTSTRAP.md:12,18` — `mbs-org/dotfiles` → `MBS-ORG/dotfiles`
 
 ---
 

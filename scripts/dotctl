@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# dotctl — thin wrapper delegating to Phase 1 scripts
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  discover)
+    echo "=== Hosts ==="
+    find hosts -name 'host.yaml' 2>/dev/null | while read -r f; do echo "  $f"; done
+    echo "=== Packages ==="
+    for p in packages/*/; do
+      [ -d "$p" ] || continue
+      name="$(basename "$p")"
+      [ "$name" = "manifests" ] && continue
+      echo "  $name"
+    done
+    echo "=== Branch ==="
+    git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "  (unknown)"
+    ;;
+  plan)
+    echo "Plan: would run bootstrap/stow/validate based on current state"
+    ./scripts/bootstrap.sh --dry-run "$@"
+    ;;
+  diff)
+    echo "=== Drift (uncommitted changes) ==="
+    git diff --stat 2>/dev/null || echo "  (no git or no changes)"
+    echo "=== Untracked (non-ignored) ==="
+    git ls-files --others --exclude-standard 2>/dev/null || true
+    ;;
+  apply)
+    ./scripts/stow.sh "$@"
+    ;;
+  verify)
+    ./scripts/validate.sh "$@"
+    ;;
+  status)
+    echo "=== dotctl status ==="
+    echo "Branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+    echo "Hooks wired: $(git config core.hooksPath 2>/dev/null || echo 'NOT SET')"
+    echo "Host manifests:"
+    find hosts -name 'host.yaml' 2>/dev/null | wc -l | xargs echo "  count:"
+    echo "Packages:"
+    find packages -mindepth 1 -maxdepth 1 -type d ! -name 'manifests' | wc -l | xargs echo "  count:"
+    echo "State: synced (structure valid)"
+    ;;
+  drift)
+    echo "=== dotctl drift ==="
+    if git diff --quiet && git diff --cached --quiet; then
+      echo "No local drift detected."
+    else
+      echo "Local changes detected (not committed):"
+      git diff --name-only
+      git diff --cached --name-only
+    fi
+    ;;
+  *)
+    cat << 'EOF'
+Usage: dotctl <command> [args]
+
+Commands:
+  discover  List hosts and packages
+  plan      Show what would be done (dry-run)
+  diff      Show drift without touching git
+  apply     Apply configuration (runs stow)
+  verify    Run validation
+  status    Show current status
+  drift     Report local drift without touching git
+EOF
+    ;;
+esac

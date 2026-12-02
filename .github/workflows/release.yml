@@ -4,43 +4,39 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
-  validate:
+  pre-release-check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Install dependencies
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends zsh bash stow ripgrep shellcheck python3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends stow shellcheck zsh bash git ripgrep curl
+
       - name: Run validation
-        run: ./scripts/validate.sh
+        run: |
+          chmod +x scripts/*.sh .githooks/* 2>/dev/null || true
+          ./scripts/validate.sh --ci --strict
 
   release:
-    needs: [validate]
+    needs: pre-release-check
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Generate CalVer tag
-        id: tag
+      - name: Create release tag
         run: |
-          TAG="v$(date +'%Y.%m.%d-%H.%M.%S')"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Releasing $TAG"
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          name: Release ${{ steps.tag.outputs.tag }}
-          body: |
-            ## Dotfiles Release ${{ steps.tag.outputs.tag }}
-
-            Automated CalVer release triggered by push to main.
-
-            ### Changes
-            $(git log --oneline --no-decorate $(git tag --sort=-creatordate | head -1)..HEAD 2>/dev/null || git log --oneline -10)
-          generate_release_notes: false
+          TAG="v$(date +%Y.%m.%d)-${GITHUB_SHA::7}"
+          git tag "$TAG"
+          git push origin "$TAG"

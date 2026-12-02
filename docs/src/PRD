@@ -23,7 +23,7 @@ Verified against the live repo, the following are real, present-tense problems �
 - **Client-side-only branch protection.** `main` is "protected" only by a local pre-push hook, which any client can bypass (`--no-verify`, hook deletion, or a push from an unhooked clone).
 - **Duplicated CI.** `ci.yml` and `validate.yml` both trigger on push/PR to `main` and run overlapping shell/Stow validation — confirmed by inspecting both files.
 - **Tracked artifacts that should be ignored.** `.omo/` and `.opencode/` (9 files) are committed to git despite being listed in `.gitignore` — added before the ignore rule and never cleaned up.
-- **Stale repository reference.** `bootstrap.sh` and `README.md` both hardcode a clone URL (`Sabir-test/dotfiles`) that no longer matches the repo's actual location (`MBS-ORG/dotfiles`).
+- **Stale repository reference.** `bootstrap.sh` and `README.md` both hardcode a clone URL (`MBS-ORG/dotfiles`) that no longer matches the repo's actual location (`MBS-ORG/dotfiles`).
 
 **Cost of not fixing this:** config drift accumulates silently, a bad auto-commit can permanently pollute git history with secrets, WSL hosts get misconfigured without any error, and every new machine added multiplies the blast radius of all of the above.
 
@@ -38,7 +38,7 @@ This section exists so the plan below builds *on* what's real, not on a greenfie
 - **Scripts:** `bootstrap.sh`, `stow.sh`, `validate.sh`, `install-tools.sh`, `pull-updates.sh`, `push-changes.sh`, `manifest-gen.sh`.
 - **CI:** 5 workflows — `ci.yml`, `validate.yml` (overlapping), `comprehensive.yml` (scheduled matrix + Docker build), `deploy.yml`, `release.yml`.
 - **Manifests:** `manifests/dpkg.txt`, `manifests/flatpak.txt` (flat package lists, no host/profile structure).
-- **Hygiene debt:** `.omo/`, `.opencode/` tracked-but-ignored; stale `Sabir-test` URL in two places.
+- **Hygiene debt:** `.omo/`, `.opencode/` tracked-but-ignored; stale `MBS-ORG` URL in two places.
 
 **Key open decision this PRD does not resolve on its own** (see §9): whether the existing `machine/<hostname>` + `staging` pattern is *evolved* into the target architecture below, or *replaced* by a new host-branch model. The requirements in §7 are written to work either way — they target the manifest, idempotency, and CI layers, not the branch topology.
 

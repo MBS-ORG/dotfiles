@@ -459,6 +459,4 @@ The single `validate.sh` failure is `Dockerfile: build failed` — caused by a n
 ```
 git diff --cached | grep -inE 'password|secret|api.?key|token|credential|PRIVATE|gmail|hotmail|@.*\.(com|org|net)'
 ```
-Result: **CLEAN** — matches only the repo's own clone URL (`git@github.com:Sabir-test/dotfiles.git` in README/install.sh) and a doc note about intentionally gitignoring secrets. No credentials, tokens, keys, or emails leaked.
-
-
+Result: **CLEAN** — matches only the repo's own clone URL (`git@github.com:MBS-ORG/dotfiles.git` in README/install.sh) and a doc note about intentionally gitignoring secrets. No credentials, tokens, keys, or emails leaked.

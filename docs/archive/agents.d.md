@@ -32,7 +32,7 @@ Read these first before any migration work:
 - **Dotfiles manager**: GNU Stow (not `ln -sf`)
 - **Theme**: Catppuccin Mocha (port useful modules from Gruvbox)
 - **Package layout**: Flat at root (`bash/`, `tmux/`, `zsh/`, etc.)
-- **Remote**: `github.com/Sabir-test/dotfiles` (already shared by 2 of 3 repos)
+- **Remote**: `github.com/MBS-ORG/dotfiles` (already shared by 2 of 3 repos)
 
 ## Branch workflow
 

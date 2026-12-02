@@ -62,7 +62,7 @@ curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.16/install.sh | bash
 
 ```ini
 [user]
-    name = sabir-test
+    name = MBS-ORG
     email = sabirtest25@gmail.com
 ```
 
@@ -407,9 +407,9 @@ elif git show-ref --verify "refs/remotes/origin/staging" &>/dev/null; then
 **File:** `scripts/deploy.sh:3,6`
 
 ```bash
-# Usage: bash <(curl -fsSL https://raw.githubusercontent.com/Sabir-test/dotfiles/MAIN/scripts/deploy.sh)
+# Usage: bash <(curl -fsSL https://raw.githubusercontent.com/MBS-ORG/dotfiles/MAIN/scripts/deploy.sh)
 # Or locally:
-#   git clone git@github.com:Sabir-test/dotfiles.git && cd dotfiles && ./scripts/deploy.sh
+#   git clone git@github.com:MBS-ORG/dotfiles.git && cd dotfiles && ./scripts/deploy.sh
 ```
 
 **Description:** The comment shows SSH URL (`git@github.com:...`) but the actual `REPO_URL` on line 13 uses HTTPS. Minor inconsistency in documentation.
@@ -417,7 +417,7 @@ elif git show-ref --verify "refs/remotes/origin/staging" &>/dev/null; then
 **Fix:**
 - `scripts/deploy.sh:6` — Change SSH URL in comment to HTTPS to match `REPO_URL`:
   ```bash
-  #   git clone https://github.com/Sabir-test/dotfiles.git && cd dotfiles && ./scripts/deploy.sh
+  #   git clone https://github.com/MBS-ORG/dotfiles.git && cd dotfiles && ./scripts/deploy.sh
   ```
 
 **Status:** ✅ Applied

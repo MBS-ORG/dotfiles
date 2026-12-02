@@ -1,36 +1,45 @@
 # === Transient artifacts ===
 *.log
 *.swp
+*.swo
 *.bak
+*~
 .DS_Store
 Thumbs.db
+nohup.out
+
 # === Machine-specific overrides ===
+**/local.*
 **/local.zsh
 **/local.gitconfig
 **/local.toml
 **/.env
 **/.env.local
+
 # === Secrets ===
 **/id_*
-**/known_hosts
-**/authorized_keys
 **/*.key
 **/*.pem
 **/credentials
-**/secret*
 **/token*
+**/*secret*
+
 # === Caches ===
 .zcompdump*
 .zcompcache/
 .cache/
+__pycache__/
+*.pyc
+
 # === Agent artifacts ===
-# .opencode/ = repo-level agent config (NOT the stow package at packages/opencode/)
 .opencode/
 .omo/
 **/claude/
 **/.claude/
+
 # === OS / editor ===
-nohup.out
-*~
 .idea/
 .vscode/
+
+# === Reconciler state ===
+state/

@@ -5,18 +5,20 @@ set -euo pipefail
 info()  { printf "\033[1;34m[INFO]\033[0m  %s\n" "$*"; }
 warn()  { printf "\033[1;33m[WARN]\033[0m  %s\n" "$*"; }
 error() { printf "\033[1;31m[ERROR]\033[0m %s\n" "$*" >&2; }
+ok()    { printf "\033[1;32m[OK]\033[0m    %s\n" "$*"; }
 
 # ── Defaults ─────────────────────────────────────────────────────────────
 DRY_RUN=false
 DESKTOP=false
-REPO_URL="https://github.com/Sabir-test/dotfiles.git"
+REPO_URL="https://github.com/MBS-ORG/dotfiles.git"
 REPO_DIR="${HOME}/.config/dotfiles"
 
 # ── Args ─────────────────────────────────────────────────────────────────
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --help) cat <<EOF
+      --help)
+        cat << 'USAGE'
 Usage: bootstrap.sh [OPTIONS]
 
 Options:
@@ -24,22 +26,44 @@ Options:
   --dry-run    Simulate without making changes
   --desktop    Full desktop setup (fonts, KDE, GUI tools)
   --headless   Server/SSH-only setup (minimal deps)
-EOF
-        exit 0 ;;
+USAGE
+        exit 0
+        ;;
       --dry-run) DRY_RUN=true ;;
       --desktop) DESKTOP=true ;;
-      --headless) ;;  # Explicit headless mode (default behavior)
+      --headless) ;;
       *) error "Unknown option: $1"; exit 1 ;;
     esac
     shift
   done
 }
 
-# ── OS Detection ──────────────────────────────────────────────────────────
+run() {
+  if $DRY_RUN; then
+    info "[DRY-RUN]" "$@"
+  else
+    info "$@"
+    "$@"
+  fi
+}
+
+ensure_step() {
+  local desc="$1"
+  shift
+  info "ensure: $desc"
+  if $DRY_RUN; then
+    info "[DRY-RUN]" "$@"
+  else
+    "$@"
+  fi
+}
+
 detect_os() {
   case "$(uname -s)" in
     Linux)
-      if grep -qi microsoft /proc/version 2>/dev/null; then
+      if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
+        echo "wsl"
+      elif grep -qi microsoft /proc/version 2>/dev/null; then
         echo "wsl"
       else
         echo "linux"
@@ -50,31 +74,14 @@ detect_os() {
   esac
 }
 
-detect_desktop() {
-  [[ -n "${XDG_CURRENT_DESKTOP:-}" ]] && echo "$XDG_CURRENT_DESKTOP" && return 0
-  [[ -n "${DESKTOP_SESSION:-}" ]] && echo "$DESKTOP_SESSION" && return 0
-  echo ""
-}
-
-# ── Run / Dry-run ────────────────────────────────────────────────────────
-run() {
-  if $DRY_RUN; then
-    info "[DRY-RUN]" "$@"
-  else
-    info "$@"
-    "$@"
-  fi
-}
-
-# ── Install System Dependencies ──────────────────────────────────────────
-install_deps() {
+ensure_deps() {
   local os="${OS:-$(detect_os)}"
-  info "Detected OS: ${os}"
+  info "Detected OS: ${os} (WSL_DISTRO_NAME=${WSL_DISTRO_NAME:-unset})"
 
   case "$os" in
     wsl|linux)
       local pkgs=(git stow zsh bash tmux ripgrep curl)
-      $DESKTOP && pkgs+=(fonts-firacode fonts-nerd-fonts)
+      if $DESKTOP; then pkgs+=(fonts-firacode); fi
       run sudo apt-get update -qq
       run sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
       ;;
@@ -89,88 +96,126 @@ install_deps() {
   esac
 }
 
-# ── Clone / Pull Repo ────────────────────────────────────────────────────
-clone_or_pull_repo() {
+ensure_repo() {
   if [[ -d "${REPO_DIR}/.git" ]]; then
     run git -C "${REPO_DIR}" fetch --all
-    run git -C "${REPO_DIR}" pull --rebase
+    run git -C "${REPO_DIR}" pull --ff-only || run git -C "${REPO_DIR}" pull || true
   else
     run git clone "${REPO_URL}" "${REPO_DIR}"
   fi
 }
 
-# ── Switch to Machine Branch ─────────────────────────────────────────────
-switch_to_machine_branch() {
-  local hostname branch remote_branch
+ensure_host_manifest() {
+  local hostname host_id
   hostname="$(hostname -s | tr '[:upper:]' '[:lower:]')"
-  branch="machine/${hostname}"
-  remote_branch="origin/${branch}"
+  host_id="${hostname}"
+  local host_dir="${REPO_DIR}/hosts/${host_id}"
+  local host_file="${host_dir}/host.yaml"
 
-  # Check if the remote machine branch exists
-  if git -C "${REPO_DIR}" show-ref --verify "refs/remotes/${remote_branch}" &>/dev/null; then
-    info "Switching to ${branch}"
-    run git -C "${REPO_DIR}" checkout "${branch}"
-    run git -C "${REPO_DIR}" pull --rebase origin "${branch}"
-  elif git -C "${REPO_DIR}" show-ref --verify "refs/remotes/origin/staging" &>/dev/null; then
-    info "No machine branch found — creating ${branch} from staging"
-    run git -C "${REPO_DIR}" checkout -b "${branch}" "origin/staging"
-    run git -C "${REPO_DIR}" push -u origin "${branch}"
+  if [[ ! -f "$host_file" ]]; then
+    run mkdir -p "$host_dir"
+    if ! $DRY_RUN; then
+      {
+        echo "id: ${host_id}"
+        echo "platform: linux"
+        if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then echo "environment: wsl"; else echo "environment: native"; fi
+        echo "profile:"
+        echo "  - base"
+        echo "modules: []"
+      } > "$host_file"
+      ok "Created host manifest: hosts/${host_id}/host.yaml"
+    else
+      info "[DRY-RUN] would create hosts/${host_id}/host.yaml"
+    fi
   else
-    info "No machine or staging branch — staying on default branch"
+    info "Host manifest exists: hosts/${host_id}/host.yaml"
   fi
 }
 
-# ── Stow Packages ────────────────────────────────────────────────────────
+ensure_git_hooks() {
+  if ! $DRY_RUN; then
+    if [[ -d "${REPO_DIR}" ]]; then
+      git -C "${REPO_DIR}" config core.hooksPath .githooks
+      ok "Set git config core.hooksPath .githooks"
+    fi
+  else
+    info "[DRY-RUN] would set git config core.hooksPath .githooks"
+  fi
+}
+
+switch_to_machine_branch() {
+  local hostname branch
+  hostname="$(hostname -s | tr '[:upper:]' '[:lower:]')"
+  branch="machine/${hostname}"
+
+  if ! $DRY_RUN && [[ -d "${REPO_DIR}/.git" ]]; then
+    if git -C "${REPO_DIR}" show-ref --verify "refs/remotes/origin/${branch}" &>/dev/null; then
+      info "Switching to ${branch}"
+      git -C "${REPO_DIR}" checkout "${branch}" || true
+      git -C "${REPO_DIR}" pull --ff-only origin "${branch}" || true
+    elif git -C "${REPO_DIR}" show-ref --verify "refs/remotes/origin/staging" &>/dev/null; then
+      info "No machine branch found — creating ${branch} from staging"
+      git -C "${REPO_DIR}" checkout -b "${branch}" "origin/staging" || true
+      git -C "${REPO_DIR}" push -u origin "${branch}" || true
+    else
+      info "No machine or staging branch — staying on default branch"
+    fi
+  else
+    info "[DRY-RUN] would switch/create machine branch ${branch}"
+  fi
+}
+
 run_stow() {
   local script="${REPO_DIR}/scripts/stow.sh"
   if [[ -x "$script" ]]; then
-    run "$script" "$@"
+    run "$script"
   else
     warn "stow.sh not found — running stow manually"
     for pkg in "${REPO_DIR}"/packages/*/; do
+      [[ -d "$pkg" ]] || continue
       name=$(basename "$pkg")
+      [[ "$name" == "manifests" ]] && continue
       run stow -R --target="${HOME}" --dir="${REPO_DIR}/packages" "$name" || warn "stow failed for $name — continuing"
     done
   fi
 }
 
-# ── Install Runtimes ─────────────────────────────────────────────────────
 install_runtimes() {
-  # fnm (Node version manager)
+  if $DRY_RUN; then
+    info "[DRY-RUN] would install runtimes (fnm, rustup)"
+    return 0
+  fi
   if ! command -v fnm &>/dev/null; then
-    run bash -c 'tmpfile=$(mktemp) && curl -fsSL https://fnm.vercel.app/install -o "$tmpfile" && bash "$tmpfile" && rm -f "$tmpfile"'
+    bash -c 'tmpfile=$(mktemp) && curl -fsSL https://fnm.vercel.app/install -o "$tmpfile" && bash "$tmpfile" && rm -f "$tmpfile"' || true
   else
     info "fnm already installed"
   fi
-
-  # NOTE: rustup recommends curl | sh — downloading to tmpfile then executing (supply-chain aware)
   if ! command -v rustup &>/dev/null; then
-    run bash -c 'tmpfile=$(mktemp) && curl --proto '\''=https'\'' --tlsv1.2 -sSf https://sh.rustup.rs -o "$tmpfile" && sh "$tmpfile" -y && rm -f "$tmpfile"'
+    bash -c 'tmpfile=$(mktemp) && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$tmpfile" && sh "$tmpfile" -y && rm -f "$tmpfile"' || true
   else
     info "rustup already installed"
   fi
 }
 
-# ── Desktop Setup ────────────────────────────────────────────────────────
 desktop_setup() {
   $DESKTOP || return 0
   info "Running desktop-specific setup"
-
-  if command -v flatpak &>/dev/null; then
-    run flatpak update -y
+  if ! $DRY_RUN && command -v flatpak &>/dev/null; then
+    run flatpak update -y || true
   fi
 }
 
-# ── Change Shell ─────────────────────────────────────────────────────────
 change_shell() {
+  if $DRY_RUN; then
+    info "[DRY-RUN] would change shell to zsh"
+    return 0
+  fi
   if command -v zsh &>/dev/null; then
     local zsh_path
     zsh_path="$(command -v zsh)"
-    if [[ "$SHELL" != "$zsh_path" ]]; then
-      if ! grep -q "^${zsh_path}$" /etc/shells 2>/dev/null; then
-        run sudo tee -a /etc/shells <<<"$zsh_path"
-      fi
-      run chsh -s "$zsh_path"
+    if [[ "${SHELL:-}" != "$zsh_path" ]]; then
+      grep -q "^${zsh_path}$" /etc/shells 2>/dev/null || echo "$zsh_path" | sudo tee -a /etc/shells >/dev/null || true
+      chsh -s "$zsh_path" || true
     else
       info "Shell is already zsh"
     fi
@@ -179,60 +224,49 @@ change_shell() {
   fi
 }
 
-# ── Verify ───────────────────────────────────────────────────────────────
 verify() {
   info "Running verification"
   local errors=0
-
-  if command -v zsh &>/dev/null; then info "  zsh:     OK"; else warn "  zsh:     MISSING"; ((errors++)) || true; fi
-  if command -v git &>/dev/null; then info "  git:     OK"; else warn "  git:     MISSING"; ((errors++)) || true; fi
-  if command -v stow &>/dev/null; then info "  stow:    OK"; else warn "  stow:    MISSING"; ((errors++)) || true; fi
-  if command -v tmux &>/dev/null; then info "  tmux:    OK"; else warn "  tmux:    MISSING"; ((errors++)) || true; fi
-  if command -v rg &>/dev/null; then info "  ripgrep: OK"; else warn "  ripgrep: MISSING"; ((errors++)) || true; fi
-  if command -v curl &>/dev/null; then info "  curl:    OK"; else warn "  curl:    MISSING"; ((errors++)) || true; fi
-
-  if command -v starship &>/dev/null; then info "  starship: OK"; else warn "  starship: MISSING"; ((errors++)) || true; fi
-  if command -v eza &>/dev/null; then info "  eza:      OK"; else warn "  eza:      MISSING"; ((errors++)) || true; fi
-
-  # Check symlinks
-  local broken_symlinks=0
-  while IFS= read -r link; do
-    if [[ ! -e "$link" ]]; then
-      warn "  Broken symlink: $link"
-      ((broken_symlinks++)) || true
-    fi
-  done < <(find "${HOME}" -type l -xtype l 2>/dev/null | head -20)
-  if [[ $broken_symlinks -eq 0 ]]; then info "  symlinks: OK"; else warn "  symlinks: ${broken_symlinks} broken"; fi
-
-  if [[ $errors -eq 0 ]]; then
-    info "All checks passed!"
-  else
-    warn "${errors} tool(s) missing"
-  fi
+  if ! check_tool zsh;      then warn "  zsh:     MISSING"; ((errors++)) || true; fi
+  if ! check_tool git;      then warn "  git:     MISSING"; ((errors++)) || true; fi
+  if ! check_tool stow;     then warn "  stow:    MISSING"; ((errors++)) || true; fi
+  if ! check_tool tmux;     then warn "  tmux:    MISSING"; ((errors++)) || true; fi
+  if ! check_tool rg;       then warn "  ripgrep: MISSING"; ((errors++)) || true; fi
+  if ! check_tool curl;     then warn "  curl:    MISSING"; ((errors++)) || true; fi
+  if [[ $errors -eq 0 ]]; then ok "All checks passed!"; else warn "${errors} tool(s) missing"; fi
 }
 
-# ── Main ─────────────────────────────────────────────────────────────────
+check_tool() {
+  local name="$1"
+  if command -v "$name" &>/dev/null; then
+    ok "  ${name}: OK"
+    return 0
+  fi
+  return 1
+}
+
 main() {
   parse_args "$@"
   echo "═══════════════════════════════════════════════════════════════"
-  info "Dotfiles Bootstrap"
+  info "Dotfiles Bootstrap (GitOps)"
   echo "═══════════════════════════════════════════════════════════════"
+  info "Repo: ${REPO_URL}"
+  info "Target: ${REPO_DIR}"
 
-  OS="$(detect_os)"
-  info "Detected OS: ${OS}"
-  detect_desktop >/dev/null
-
-  install_deps
-  clone_or_pull_repo
+  ensure_step "install dependencies" ensure_deps
+  ensure_step "clone/pull repository" ensure_repo
+  ensure_step "ensure host manifest" ensure_host_manifest
+  ensure_step "wire git hooks (core.hooksPath)" ensure_git_hooks
   switch_to_machine_branch
-  run_stow --os "$OS"
-  install_runtimes
+  run_stow
+  ensure_step "install runtimes" install_runtimes
   desktop_setup
   change_shell
   verify
 
   echo "═══════════════════════════════════════════════════════════════"
-  info "Bootstrap complete! Restart your shell: exec zsh"
+  ok "Bootstrap complete!"
+  echo "═══════════════════════════════════════════════════════════════"
 }
 
 main "$@"

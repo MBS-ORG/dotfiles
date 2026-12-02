@@ -7,7 +7,9 @@ root="$(git rev-parse --show-toplevel)"
 script="${root}/scripts/validate.sh"
 
 if [[ -x "$script" ]]; then
-  "$script" --quick --strict
+  # Non-strict: machine-local warnings (unstowed files, optional tools) must not
+  # block commits. CI runs validate.sh --ci --strict as the real gate.
+  "$script" --quick
   echo "  pre-commit validation passed"
 else
   echo "  WARN: validate.sh not found, skipping"
