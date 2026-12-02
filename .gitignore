@@ -23,6 +23,9 @@ nohup.out
 **/credentials
 **/token*
 **/*secret*
+# Never ignore the repo's own secret scanner
+!policy/secret-scan.sh
+!policy/secret-scan.sh/**
 
 # === Caches ===
 .zcompdump*
