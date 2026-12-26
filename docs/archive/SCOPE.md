@@ -43,10 +43,10 @@ packages/
 
 ```bash
 # One-command deploy (new machine):
-bash <(curl -fsSL https://raw.githubusercontent.com/Sabir-test/dotfiles/MAIN/scripts/deploy.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/MBS-ORG/dotfiles/MAIN/scripts/deploy.sh)
 
 # Full bootstrap:
-git clone https://github.com/Sabir-test/dotfiles.git ~/dotfiles
+git clone https://github.com/MBS-ORG/dotfiles.git ~/dotfiles
 cd ~/dotfiles && ./install.sh
 ```
 

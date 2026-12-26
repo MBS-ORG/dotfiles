@@ -165,8 +165,18 @@ fi
 HEADER "3. Package Integrity"
 
 pkg_errors=0
+# Explicit check that manifests is never present under packages/
+if [[ -d "packages/manifests" ]]; then
+  FAIL "manifests/ found inside packages/ — must be sibling of packages/"
+  ((pkg_errors++)) || true
+else
+  $VERBOSE && PASS "manifests/ not inside packages/ (correct)"
+fi
+
 for pkg in packages/*/; do
+  [[ -d "$pkg" ]] || continue
   name=$(basename "$pkg")
+  [[ "$name" == "manifests" ]] && continue
   count=$(find "$pkg" -type f | wc -l)
   if [[ $count -gt 0 ]]; then
     $VERBOSE && PASS "  $name: $count file(s)"
@@ -248,6 +258,19 @@ else
   SKIP "No .githooks directory"
 fi
 
+# Check git hooks are wired (core.hooksPath)
+HEADER "6b. Git Hooks Wiring"
+if git -C "$REPO_ROOT" rev-parse --git-dir &>/dev/null; then
+  hooks_path=$(git -C "$REPO_ROOT" config core.hooksPath 2>/dev/null || echo "")
+  if [[ "$hooks_path" == ".githooks" || "$hooks_path" == "$REPO_ROOT/.githooks" ]]; then
+    PASS "core.hooksPath is set: $hooks_path"
+  else
+    FAIL "Git hooks not wired: core.hooksPath is '$hooks_path' (expected .githooks)"
+  fi
+else
+  SKIP "Not a git repository"
+fi
+
 # ═══════════════════════════════════════════════════════════════════════
 # 7. Dockerfile
 # ═══════════════════════════════════════════════════════════════════════
@@ -256,7 +279,7 @@ HEADER "7. Dockerfile"
 if $QUICK; then
   SKIP "Dockerfile check (--quick mode)"
 elif [[ -f Dockerfile ]]; then
-  if command -v docker &>/dev/null; then
+  if command -v docker &>/dev/null && docker info &>/dev/null; then
     if docker build -t dotfiles-validate-test --quiet . &>/dev/null; then
       PASS "Dockerfile: build succeeds"
     else
@@ -268,7 +291,7 @@ elif [[ -f Dockerfile ]]; then
     else
       FAIL "Dockerfile: invalid format"
     fi
-    WARN "docker not installed — using basic check only"
+    WARN "docker daemon unavailable — using basic syntax check only"
   fi
 else
   SKIP "No Dockerfile in repo root"
