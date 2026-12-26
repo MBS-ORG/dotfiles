@@ -77,7 +77,7 @@ chore: add pre-commit hooks for Stow validation
 ## Remote
 
 ```
-origin  github.com/Sabir-test/dotfiles
+origin  github.com/MBS-ORG/dotfiles
 ```
 
 Push to `MAIN` directly. If the push introduces a regression, fix it in the next commit — no revert-and-branch ceremony needed for a personal dotfiles repo.

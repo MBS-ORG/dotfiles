@@ -1,0 +1,5 @@
+# Files allowed to be auto-committed by push-changes.sh
+# Patterns are matched against git paths
+packages/*
+manifests/*
+hosts/*

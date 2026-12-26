@@ -16,9 +16,9 @@ Merge features from 3 separate dotfiles projects into a single, unified dotfiles
 
 | # | Project | Remote | Manager | Shells | Theme | Status |
 |---|---------|--------|---------|--------|-------|--------|
-| 1 | `dotfile.d/` | `Sabir-test/dotfiles` | GNU Stow | Bash | None | ✅ Merged, source deleted |
-| 2 | `dotfiles/` | `Sabir-test/dotfiles` | `ln -sf` + Stow (staging) | Zsh+Fish+Bash | Catppuccin Mocha | ✅ Merged, source deleted |
-| 3 | `windows-wsl-terminal-customization/` | `Sabir-test/windows-wsl-terminal-customization` | `ln -sf` | Bash (Oh-My-Bash) | Gruvbox Dark | ✅ Merged, source deleted |
+| 1 | `dotfile.d/` | `MBS-ORG/dotfiles` | GNU Stow | Bash | None | ✅ Merged, source deleted |
+| 2 | `dotfiles/` | `MBS-ORG/dotfiles` | `ln -sf` + Stow (staging) | Zsh+Fish+Bash | Catppuccin Mocha | ✅ Merged, source deleted |
+| 3 | `windows-wsl-terminal-customization/` | `MBS-ORG/windows-wsl-terminal-customization` | `ln -sf` | Bash (Oh-My-Bash) | Gruvbox Dark | ✅ Merged, source deleted |
 
 ---
 
@@ -29,7 +29,7 @@ Merge features from 3 separate dotfiles projects into a single, unified dotfiles
 | Dotfiles manager | GNU Stow | Cleaner than manual symlinks; already proven in `dotfile.d/` |
 | Theme | Catppuccin Mocha | Richer shell + TUI integration; already in `dotfiles/` |
 | Package layout | Flat at root (`bash/`, `tmux/`, `zsh/`, etc.) | Matches existing `dotfile.d/` convention |
-| Remote | `github.com/Sabir-test/dotfiles` | Already shared by `dotfile.d/` + `dotfiles/` |
+| Remote | `github.com/MBS-ORG/dotfiles` | Already shared by `dotfile.d/` + `dotfiles/` |
 | Old repos | Deleted after full migration | Clean workspace, no stale references |
 
 ---

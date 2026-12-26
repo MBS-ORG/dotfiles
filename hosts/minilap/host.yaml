@@ -1,0 +1,6 @@
+id: minilap
+platform: linux
+environment: native
+profile:
+  - base
+modules: []

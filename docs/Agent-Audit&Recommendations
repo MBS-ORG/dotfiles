@@ -1,4 +1,4 @@
-## `MBS-ORG/dotfiles`, 60 commits, Apr 14 – Aug 28 2026). 
+## `MBS-ORG/dotfiles`, 60 commits, Apr 14 – Aug 28 2026).
 
 ## Snapshot
 - 60 commits over ~4.5 months, but very bursty — 17 commits landed in a single day (Aug 26) during an audit/fix cycle, several other days show 4-8 commit clusters. This isn't steady maintenance; it's periodic AI-agent-assisted batch rewrites (three separate "consolidate/rebuild" events: the 3-repo migration in April, a full rebuild in June, and a script-suite refactor in August).
@@ -24,7 +24,7 @@
 
 **Medium — incomplete permissions hardening.** A CodeQL alert ("Workflow does not contain permissions") was fixed for one workflow historically, but only `comprehensive.yml` currently declares a top-level `permissions:` block. `ci.yml`, `deploy.yml`, and `validate.yml` have none; `release.yml` scopes `contents: write` only to its `release` job, not the workflow. The original fix didn't propagate to workflows added/edited afterward.
 
-**Low — stale references from the org move.** README's bootstrap curl command and clone instructions, plus `deploy.yml`'s printed deploy command, still point at `github.com/Sabir-test/dotfiles` — the repo now lives at `MBS-ORG/dotfiles`. Anyone following the README's one-liner right now clones the wrong (old) location.
+**Low — stale references from the org move.** README's bootstrap curl command and clone instructions, plus `deploy.yml`'s printed deploy command, still point at `github.com/MBS-ORG/dotfiles` — the repo now lives at `MBS-ORG/dotfiles`. Anyone following the README's one-liner right now clones the wrong (old) location.
 
 **Low — doc bloat.** `docs/bugs+fix-reports/` holds 100K across four versioned audit reports (v1–v4) that are mostly of historical interest. Not harmful, but worth archiving/summarizing rather than keeping all four live in the docs tree.
 
@@ -33,6 +33,5 @@
 2. Decide `.omo/` and `.opencode/`'s fate: either genuinely exclude them (untrack + keep gitignored) or accept they're in-scope and remove the contradictory gitignore lines. Don't leave both true.
 3. Add `fish_variables`, and any other machine-specific KDE/agent files with hardcoded paths, to `.gitignore` for real this time, and scrub the current tracked copies.
 4. Merge `ci.yml` into `validate.yml` (or vice versa) — one PR-gating workflow calling `validate.sh`, one scheduled comprehensive/multi-OS workflow. Add `permissions: contents: read` at the top of every workflow, escalating only where a job needs `write`.
-5. Fix the stale `Sabir-test` references in README and `deploy.yml`.
+5. Fix the stale `MBS-ORG` references in README and `deploy.yml`.
 6. Squash `docs/bugs+fix-reports/v1.0–v3.0` into a single changelog-style summary, keep only the latest full report live.
-

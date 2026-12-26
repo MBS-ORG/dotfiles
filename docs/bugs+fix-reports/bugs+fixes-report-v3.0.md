@@ -382,10 +382,10 @@ Only one branch. All work happens on `main`.
 **Original code:**
 ```bash
 # Line 11 (bootstrap):
-bash <(curl -fsSL https://raw.githubusercontent.com/Sabir-test/dotfiles/main/scripts/bootstrap.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/MBS-ORG/dotfiles/main/scripts/bootstrap.sh)
 
 # Line 17 (manual):
-git clone https://github.com/Sabir-test/dotfiles.git ~/dotfiles
+git clone https://github.com/MBS-ORG/dotfiles.git ~/dotfiles
 ```
 
 **Description:** Bootstrap clones to `~/.config/dotfiles/` (bootstrap.sh:13), but the manual install clones to `~/dotfiles/` (README:17). These are different paths, which affects the gitconfig `includeIf` match.
@@ -397,7 +397,7 @@ git clone https://github.com/Sabir-test/dotfiles.git ~/dotfiles
 **Fix:**
 - `README.md:17` — Match bootstrap path:
   ```bash
-  git clone https://github.com/Sabir-test/dotfiles.git ~/.config/dotfiles
+  git clone https://github.com/MBS-ORG/dotfiles.git ~/.config/dotfiles
   cd ~/.config/dotfiles
   ./scripts/stow-all.sh
   ```
