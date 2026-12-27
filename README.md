@@ -8,7 +8,10 @@
 - **[README.md](README.md)** — Execution and operations (this file)
 - **[AGENTS.md](AGENTS.md)** — Canonical agent rules, desired state, CI/CD, formats
 - **[docs/architecture/](docs/architecture/)** — ADRs (design decisions)
+- **[docs/branches/](docs/branches/)** — Branch runbooks (`main.md`, `staging.md`); machine runbook lives at `hosts/<id>/RUNBOOK.md`
 - **[docs/src/](docs/src/)** — Historical design provenance (not current status)
+
+> Root `README.md` and `AGENTS.md` are shared verbatim across branches so `machine/<host>` merges from upstream stay conflict-free. Branch-specific procedures live in the runbooks above.
 
 ## Desired State (summary)
 
@@ -17,6 +20,17 @@
 - `machine/<hostname>` = per-host deployment/sync + snapshot anchor; follows `origin/<follow>` by **merge** (never rebase).
 - `feature/*|fix/*|docs/*|chore/*` = short-lived PR branches.
 - Drift is read-only discovery; capture is explicit and policy-gated. **No live config is overwritten unless explicitly requested.**
+
+## Branch Scope & Rules
+
+| Branch | Purpose | Allowed changes | Enforcement / rules |
+|--------|---------|-----------------|---------------------|
+| `main` | Production desired state; release tags cut here | Reviewed merges from `staging` only | `main-protect`: PR + `validate`, no force-push/deletion; back-merge into `staging` |
+| `staging` | Integration + test ring (canary) | PR merges from short-lived branches; docs/config tests | `staging-protect`: PR + `validate`, no force-push/deletion; promote to `main` via PR |
+| `machine/<host>` | Per-host live-state sync, drift view, policy-gated capture, snapshot anchor | Host config, timer state, allow-listed live config (`packages/*`, `manifests/*`, `hosts/*`) | `machine-protect`: no force-push/deletion, fast-forward push allowed; merge `origin/<follow>` (never rebase); no auto-stow; never merged wholesale into `main`/`staging` |
+| `feature/*`, `fix/*`, `docs/*`, `chore/*` | Short-lived change branches | Scoped tooling/docs/policy changes | PR to `staging` + `validate`; delete after merge |
+
+See `AGENTS.md` for mandatory agent rules and formats, and `docs/branches/main.md`, `docs/branches/staging.md`, or `hosts/<id>/RUNBOOK.md` for branch-specific procedures.
 
 ## Quick Start
 
@@ -64,7 +78,14 @@ safety:
 ./scripts/dotctl apply            # explicit stow (ONLY when you ask)
 ./scripts/dotctl verify           # run validation
 ./scripts/dotctl timers status|apply|start|stop [pull|capture]
+./scripts/install-timers.sh      # installs units targeting this clone (does NOT enable)
 ```
+
+## Live Sync & E2E
+
+- Recommended go-live: **pull timer ON** (auto fetch + merge from `origin/<follow>`, no stow), **capture timer OFF** (manual reviewed capture via `./scripts/dotctl capture`).
+- Before enabling timers on a host: `./scripts/install-timers.sh`, then `./scripts/dotctl timers start pull` (updates `hosts/<id>/host.yaml` and enables `dotfiles-pull.timer`).
+- Full host procedure and E2E checklist: `hosts/<id>/RUNBOOK.md` (on machine branches).
 
 ## CI/CD
 

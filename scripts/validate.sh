@@ -560,6 +560,25 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
+# 16. Repo Tests
+# ═══════════════════════════════════════════════════════════════════════
+HEADER "16. Repo Tests"
+if compgen -G "tests/test_*.sh" >/dev/null; then
+  test_fail=0
+  for t in tests/test_*.sh; do
+    if out="$("$t" 2>&1)"; then
+      PASS "$(basename "$t"): pass"
+    else
+      FAIL "$(basename "$t"): ${out//$'\n'/ | }"
+      ((test_fail++)) || true
+    fi
+  done
+  [[ $test_fail -eq 0 ]] && PASS "All repo tests pass"
+else
+  SKIP "No repo tests found"
+fi
+
+# ═══════════════════════════════════════════════════════════════════════
 # Summary
 # ═══════════════════════════════════════════════════════════════════════
 echo
