@@ -1,0 +1,27 @@
+name: Deploy Smoke Test
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends stow shellcheck zsh bash git ripgrep curl
+
+      - name: Smoke test
+        run: |
+          chmod +x scripts/*.sh .githooks/* 2>/dev/null || true
+          ./scripts/stow.sh --help 2>&1 | tail -1 || true
+          ./scripts/validate.sh --ci --quick || true

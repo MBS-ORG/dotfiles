@@ -97,7 +97,7 @@ These came out of the architecture review chain in `docs/src/`. Status as of the
 |---|---|
 | `.omo/`, `.opencode/` tracked despite being gitignored | **Partially fixed** — `UserNotes.md` was removed (`fe24149`); 8 files across both directories are still tracked. Don't add new files under these paths to git; if you touch them, `git rm --cached` rather than leaving them staged. |
 | `Architecture-Proposal-Audit` had its entire content duplicated | **Fixed** (`98a6dc8`) — file is now a single clean copy. |
-| Stale `Sabir-test/dotfiles` clone URL vs. actual `MBS-ORG/dotfiles` | **Not fixed** — still present in both `scripts/bootstrap.sh` (`REPO_URL`) and `README.md` (Quick Start + Remote section). Fix both together if you touch either. |
+| Stale `MBS-ORG/dotfiles` clone URL vs. actual `MBS-ORG/dotfiles` | **Not fixed** — still present in both `scripts/bootstrap.sh` (`REPO_URL`) and `README.md` (Quick Start + Remote section). Fix both together if you touch either. |
 | `ci.yml` / `validate.yml` overlapping triggers on `main` | **Not fixed** — both still trigger on push/PR to `main` and both run `validate.sh`-equivalent checks. Note `validate.yml` isn't even mentioned in README's documented CI/CD section — treat it as the one to fold into `ci.yml`, not the other way around, if asked to consolidate. |
 | Dockerfile `stow --simulate` target dir bug | **Fixed** (`b8b3d97`) — was failing on a missing `/tmp/th` path. |
 

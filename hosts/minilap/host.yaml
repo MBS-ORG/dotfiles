@@ -1,0 +1,29 @@
+# Host manifest + preferences (single source of truth per host).
+
+id: minilap
+platform: linux
+environment: native
+
+# Upstream source this machine follows (D1: default main)
+follow: main
+
+profile:
+  - base
+modules: []
+
+timers:
+  pull:
+    enabled: true
+    schedule: hourly
+  capture:
+    enabled: false
+    schedule: hourly
+
+sync:
+  auto_stow: false
+  push_on_capture: true
+
+safety:
+  protect_live_config: true
+  require_secret_scan: true
+  allowlisted_paths_only: true

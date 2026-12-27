@@ -1,0 +1,10 @@
+[Unit]
+Description=Dotfiles policy-gated capture (allow-list + secret-scan)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.config/dotfiles
+ExecStart=%h/.config/dotfiles/scripts/push-changes.sh
+Nice=10
