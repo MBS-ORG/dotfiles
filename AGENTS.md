@@ -93,7 +93,7 @@ safety:
 
 ## 8. Known gaps / current status
 
-- GitHub rulesets for `main`/`staging`/`machine/**` must be applied by admin (payloads/directions in plan/docs as needed). Do not assume protection is active until verified.
-- `staging` may need back-merge after promotions to avoid divergence.
+- GitHub rulesets are **active and verified** (repo `MBS-ORG/dotfiles`): `main-protect` (id `30618255`) and `staging-protect` (id `30618256`) require a PR + status check `validate`, and block force-push/deletion; `machine-protect` (id `30618258`) blocks force-push/deletion on `refs/heads/machine/*` while allowing direct fast-forward pushes. Repo setting `delete_branch_on_merge` is `false` so `machine/**` branches are never auto-deleted after PRs. Re-check via `gh api repos/MBS-ORG/dotfiles/rulesets` before relying on enforcement.
+- `staging` is kept in sync with `main` via back-merge after promotions.
 - Live machine configs are not auto-stowed into this repo; import is explicit/per-file.
 - `dotctl timers` requires systemd user units installed (`scripts/install-timers.sh` or `bootstrap.sh --enable-timers`) and is opt-in.
