@@ -1,3 +1,5 @@
+> **Historical / factory document — NOT current policy.** See root `AGENTS.md` and `README.md` for the canonical GitOps rules, branches, and implemented tooling.
+
 # AGENT.md — Dotfiles Repo Agent Guide
 
 This file orients any AI agent (or human moving fast) working in `MBS-ORG/dotfiles`. It does not replace `README.md` — it tells you which doc to trust for which question, and states the guardrails that don't live comfortably in either.

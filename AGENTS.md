@@ -33,6 +33,15 @@ machine/<host> follows origin/<follow> by MERGE (default follow=main). Never mer
 - Machine-specific live config: capture on `machine/<host>` (policy-gated). Promote only by copying a specific reviewed file into a feature PR; never merge `machine/*` wholesale into `main`.
 - Snapshot before risky work: tag `snapshot/<host>/YYYY-MM-DD[-HHMM]` on the machine branch tip.
 
+## 3b. Branch-specific agent rules
+
+Root `README.md` and `AGENTS.md` are **shared verbatim across branches** to prevent merge conflicts on `machine/<host>`. Put branch-only procedures in `docs/branches/main.md`, `docs/branches/staging.md`, or `hosts/<id>/RUNBOOK.md` (machine-only).
+
+- **On `main`:** never push directly; only accept PRs from `staging` after required `validate`; cut release tags (`vYYYY.MM.DD-<shortsha>`); never merge `machine/*`; back-merge `main` into `staging` after promotions; roll back via revert PR (never force-push).
+- **On `staging`:** required `validate` gate on every PR; use it to customize/configure/test tooling and features (canary `follow: staging` hosts); promote to `main` via PR, then accept back-merge from `main`; do not commit host-captured live config here.
+- **On `machine/<host>`:** follow upstream by **merge** (never rebase after push); keep working tree clean before `dotctl sync` (dirty-tree guard aborts safely); view drift read-only, capture only via `dotctl capture` (allow-list + secret scan); never auto-stow over live `$HOME`; timer state lives in `hosts/<id>/host.yaml` and is captured under `hosts/*`; snapshot before risky work; never merge wholesale into `main`/`staging`; never edit shared tooling/policy here (use `feature/*` PRs).
+- **On `feature|fix|docs|chore/*`:** one scoped concern, PR to `staging`, `validate` green, delete branch after merge.
+
 ## 4. Host config (single source of truth)
 
 Per-host config: `hosts/<id>/host.yaml` (template: `hosts/_template/host.yaml`).
@@ -96,4 +105,5 @@ safety:
 - GitHub rulesets are **active and verified** (repo `MBS-ORG/dotfiles`): `main-protect` (id `30618255`) and `staging-protect` (id `30618256`) require a PR + status check `validate`, and block force-push/deletion; `machine-protect` (id `30618258`) blocks force-push/deletion on `refs/heads/machine/*` while allowing direct fast-forward pushes. Repo setting `delete_branch_on_merge` is `false` so `machine/**` branches are never auto-deleted after PRs. Re-check via `gh api repos/MBS-ORG/dotfiles/rulesets` before relying on enforcement.
 - `staging` is kept in sync with `main` via back-merge after promotions.
 - Live machine configs are not auto-stowed into this repo; import is explicit/per-file.
-- `dotctl timers` requires systemd user units installed (`scripts/install-timers.sh` or `bootstrap.sh --enable-timers`) and is opt-in.
+- `dotctl timers` requires systemd user units installed (`scripts/install-timers.sh` or `bootstrap.sh --enable-timers`) and is opt-in; installed units target the actual clone path via `@REPO_ROOT@` substitution. Recommended live state: pull timer ON, capture timer OFF (manual reviewed capture).
+- Historical/factory docs under `docs/archive/` and `docs/factory/` are not current policy; `README.md` and this file are canonical.
