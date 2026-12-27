@@ -1,0 +1,10 @@
+[Unit]
+Description=Run dotfiles policy-gated capture periodically (opt-in)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

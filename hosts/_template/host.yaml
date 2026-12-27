@@ -1,0 +1,30 @@
+# Host manifest + preferences (single source of truth per host).
+# Copy to hosts/<hostname>/host.yaml and adjust.
+
+id: HOSTNAME
+platform: linux          # linux | windows
+environment: native      # native | wsl | vm | container
+
+# Upstream source this machine follows (D1: default main)
+follow: main             # main | staging
+
+profile:
+  - base
+modules: []
+
+timers:
+  pull:
+    enabled: true        # auto fetch+merge from origin/<follow> into machine/<id>
+    schedule: hourly     # systemd OnCalendar value or shorthand (e.g. hourly, daily, "*:0/30")
+  capture:
+    enabled: false       # OFF by default; when true runs policy-gated capture
+    schedule: hourly
+
+sync:
+  auto_stow: false       # NEVER apply repo over live $HOME automatically
+  push_on_capture: true  # push after allow-list+secret-scan pass
+
+safety:
+  protect_live_config: true
+  require_secret_scan: true
+  allowlisted_paths_only: true

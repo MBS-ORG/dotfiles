@@ -1,0 +1,99 @@
+# AGENTS.md — Dotfiles Repo Agent Guide (Canonical)
+
+This is the canonical agent guide for `MBS-ORG/dotfiles`. `AGENT.md` is a pointer to this file. README is for operations; ADRs are for design rationale.
+
+**Repo:** https://github.com/MBS-ORG/dotfiles  
+**Last updated:** 2026-12-27
+
+## 1. Desired state (what we are building)
+
+- **`main`** = production/desired state. Tags/releases cut from `main`.
+- **`staging`** = integration + test ring. Customize/configure/test here before promoting to `main`.
+- **`machine/<hostname>`** = per-host deployment/sync branch + snapshot anchor. It follows an upstream source by **merge** (never rebase after push).
+- **`feature/*` (and `fix/*`, `docs/*`, `chore/*`)** = short-lived change branches. Promote via PR.
+- **Drift** is observed automatically/read-only; **capture** into Git is explicit and policy-gated (allow-list + secret scan). No live config is overwritten unless explicitly requested.
+
+## 2. CI/CD pipeline (actual)
+
+- **Required PR gate:** workflow `CI` (`.github/workflows/ci.yml`), job name **`validate`**. Triggers on `push`/`pull_request` to `main` and `staging`. This is the only required check name.
+- **Release:** `.github/workflows/release.yml` runs on push to `main` (after PR merge). It runs `pre-release-check` then tags `vYYYY.MM.DD-<shortsha>`.
+- **Scheduled:** `weekly-matrix.yml` (shell syntax + bootstrap dry-run matrix), `deploy-smoke.yml` (smoke). Not PR gates.
+- **Rule:** never add another workflow/job named `validate` that would make the required check ambiguous.
+
+## 3. Branch & promotion flow
+
+```
+feature/*  ──PR + validate──▶  staging  ──PR + validate──▶  main
+                                      ▲                        │
+                                      └──── back-merge ────────┘
+machine/<host> follows origin/<follow> by MERGE (default follow=main). Never merged wholesale into main.
+```
+
+- Tooling/docs/scripts/policy changes: `feature/*` (or `fix/*`/`docs/*`/`chore/*`) -> PR to `staging` -> test -> PR to `main` -> back-merge `main` -> `staging`.
+- Machine-specific live config: capture on `machine/<host>` (policy-gated). Promote only by copying a specific reviewed file into a feature PR; never merge `machine/*` wholesale into `main`.
+- Snapshot before risky work: tag `snapshot/<host>/YYYY-MM-DD[-HHMM]` on the machine branch tip.
+
+## 4. Host config (single source of truth)
+
+Per-host config: `hosts/<id>/host.yaml` (template: `hosts/_template/host.yaml`).
+
+```yaml
+id: <hostname>
+platform: linux|windows
+environment: native|wsl|vm|container
+follow: main            # or staging (canary)
+timers:
+  pull:    { enabled: true,  schedule: hourly }   # auto pull+merge from origin/<follow>
+  capture: { enabled: false, schedule: hourly }   # policy-gated capture; OFF by default
+sync:
+  auto_stow: false      # NEVER apply repo over live $HOME automatically
+  push_on_capture: true
+safety:
+  protect_live_config: true
+  require_secret_scan: true
+  allowlisted_paths_only: true
+```
+
+## 5. Commands (safe defaults)
+
+```bash
+./scripts/dotctl status           # effective config/status (read-only)
+./scripts/dotctl config           # show host config
+./scripts/dotctl drift            # drift report (read-only, no git writes)
+./scripts/dotctl sync             # fetch + merge origin/<follow> (no stow by default)
+./scripts/dotctl capture          # policy-gated capture+push (machine branch only)
+./scripts/dotctl apply            # explicit stow (ONLY when user asks)
+./scripts/dotctl verify           # run validation
+./scripts/dotctl timers status|apply|start|stop [pull|capture]
+./scripts/bootstrap.sh --dry-run  # plan only
+```
+
+## 6. Hard rules (MUST / MUST NOT)
+
+- **MUST NOT** commit secrets. `.gitignore` blocks them; `policy/secret-scan.sh` scans staged diffs.
+- **MUST NOT** use `git add .` or unscoped `git add -u` in automation. Stage explicit allow-listed paths only.
+- **MUST NOT** rebase a machine branch after it has been pushed. Merge only.
+- **MUST NOT** overwrite/apply repo config over live `$HOME` unless the user explicitly asks (no auto-stow by default).
+- **MUST NOT** merge `machine/*` wholesale into `main`/`staging`.
+- **MUST NOT** create a second required CI check name `validate`.
+- **MUST** keep `manifests/` at repo root (never under `packages/`).
+- **MUST** keep hooks wired (`git config core.hooksPath .githooks`).
+- **MUST** run `./scripts/validate.sh` before considering work done.
+- **MUST** prefer `gh` for GitHub operations.
+
+## 7. Formats (agents follow these)
+
+- **Branches:** `main | staging | machine/<hostname> | feature/<slug> | fix/<slug> | docs/<slug> | chore/<slug>`
+- **Commits:** `<type>: <short imperative>` where type is `feat|fix|docs|refactor|chore|test|ci` (optional scope rare). Examples: `feat: add host follow config`, `fix: handle missing staging ref`.
+- **Auto-capture commits (machine only):** `auto(<host>): sync YYYY-MM-DD HH:MM`
+- **PR title:** same style as commit. **PR body:** `## What` / `## Why` / `## Validation` / `## Risk/Rollback`.
+- **Release tags (CI):** `vYYYY.MM.DD-<shortsha>`
+- **Snapshot tags (manual):** `snapshot/<host>/YYYY-MM-DD[-HHMM]`
+- **ADRs:** `docs/architecture/adr-NNN-<slug>.md` (Status/Context/Decision/Rationale/Alternatives).
+
+## 8. Known gaps / current status
+
+- GitHub rulesets for `main`/`staging`/`machine/**` must be applied by admin (payloads/directions in plan/docs as needed). Do not assume protection is active until verified.
+- `staging` may need back-merge after promotions to avoid divergence.
+- Live machine configs are not auto-stowed into this repo; import is explicit/per-file.
+- `dotctl timers` requires systemd user units installed (`scripts/install-timers.sh` or `bootstrap.sh --enable-timers`) and is opt-in.
