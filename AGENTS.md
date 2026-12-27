@@ -1,6 +1,6 @@
 # AGENTS.md — Dotfiles Repo Agent Guide (Canonical)
 
-This is the canonical agent guide for `MBS-ORG/dotfiles`. `AGENT.md` is a pointer to this file. README is for operations; ADRs are for design rationale.
+This is the canonical agent guide for `MBS-ORG/dotfiles`. README is for operations; ADRs are for design rationale.
 
 **Repo:** https://github.com/MBS-ORG/dotfiles  
 **Last updated:** 2026-12-27

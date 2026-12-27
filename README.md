@@ -7,7 +7,6 @@
 
 - **[README.md](README.md)** — Execution and operations (this file)
 - **[AGENTS.md](AGENTS.md)** — Canonical agent rules, desired state, CI/CD, formats
-- **[AGENT.md](AGENT.md)** — Pointer to `AGENTS.md`
 - **[docs/architecture/](docs/architecture/)** — ADRs (design decisions)
 - **[docs/src/](docs/src/)** — Historical design provenance (not current status)
 
