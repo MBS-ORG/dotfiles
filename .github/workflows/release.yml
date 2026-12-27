@@ -22,6 +22,7 @@ jobs:
       - name: Run validation
         run: |
           chmod +x scripts/*.sh .githooks/* 2>/dev/null || true
+          git config core.hooksPath .githooks
           ./scripts/validate.sh --ci --strict
 
   release:

@@ -10,6 +10,7 @@ ok()    { printf "\033[1;32m[OK]\033[0m    %s\n" "$*"; }
 # ── Defaults ─────────────────────────────────────────────────────────────
 DRY_RUN=false
 DESKTOP=false
+ENABLE_TIMERS=false
 REPO_URL="https://github.com/MBS-ORG/dotfiles.git"
 REPO_DIR="${HOME}/.config/dotfiles"
 
@@ -26,12 +27,14 @@ Options:
   --dry-run    Simulate without making changes
   --desktop    Full desktop setup (fonts, KDE, GUI tools)
   --headless   Server/SSH-only setup (minimal deps)
+  --enable-timers  Install systemd user timer units (does NOT enable by default)
 USAGE
         exit 0
         ;;
       --dry-run) DRY_RUN=true ;;
       --desktop) DESKTOP=true ;;
       --headless) ;;
+      --enable-timers) ENABLE_TIMERS=true ;;
       *) error "Unknown option: $1"; exit 1 ;;
     esac
     shift
@@ -262,6 +265,11 @@ main() {
   ensure_step "install runtimes" install_runtimes
   desktop_setup
   change_shell
+  if $ENABLE_TIMERS; then
+    ensure_step "install systemd user timers (opt-in)" "${REPO_DIR}/scripts/install-timers.sh"
+  else
+    info "Timers not installed (use --enable-timers to install units; they remain disabled by default)"
+  fi
   verify
 
   echo "═══════════════════════════════════════════════════════════════"

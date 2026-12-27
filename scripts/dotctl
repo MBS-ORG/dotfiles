@@ -1,17 +1,106 @@
 #!/usr/bin/env bash
-# dotctl — thin wrapper delegating to Phase 1 scripts
+# dotctl — thin wrapper around dotfiles scripts (no live-config deploy by default)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
+HOSTNAME="$(hostname -s | tr '[:upper:]' '[:lower:]')"
+HOST_FILE="hosts/${HOSTNAME}/host.yaml"
+
 cmd="${1:-help}"
 shift || true
+
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+cfg_get() {
+  local key="$1" default="${2:-}"
+  local v="$default"
+  if [[ -f "$HOST_FILE" ]]; then
+    v=$(awk -F': *' -v k="$key" '$1 ~ "^[[:space:]]*"k"$" {gsub(/["'"'"' ]/,"",$2); print $2; exit}' "$HOST_FILE" 2>/dev/null || true)
+    [[ -z "$v" ]] && v="$default"
+  fi
+  printf '%s' "$v"
+}
+
+show_config() {
+  echo "=== dotctl config ==="
+  echo "Host: ${HOSTNAME}"
+  echo "Config: ${HOST_FILE}"
+  if [[ -f "$HOST_FILE" ]]; then
+    cat "$HOST_FILE"
+  else
+    echo "(missing; defaults apply: follow=main, timers.pull.enabled=true, timers.capture.enabled=false, sync.auto_stow=false)"
+  fi
+}
+
+timers_apply() {
+  if ! have_cmd systemctl; then
+    echo "systemctl not available; cannot apply timers." >&2
+    exit 1
+  fi
+  local pull_enabled capture_enabled
+  pull_enabled="$(cfg_get enabled true)" # naive: first 'enabled' is pull in our template; prefer explicit keys below
+  # read specific timer blocks
+  pull_enabled=$(awk '
+    /^timers:/ {in_t=1; next}
+    in_t && /^  pull:/ {in_p=1; in_c=0; next}
+    in_t && /^  capture:/ {in_c=1; in_p=0; next}
+    in_t && /^[^ ]/ {in_t=0}
+    in_p && /enabled:/ {gsub(/.*: */,""); gsub(/["'"'"' ]/,""); print; exit}
+  ' "$HOST_FILE" 2>/dev/null || echo "true")
+  capture_enabled=$(awk '
+    /^timers:/ {in_t=1; next}
+    in_t && /^  pull:/ {in_p=1; in_c=0; next}
+    in_t && /^  capture:/ {in_c=1; in_p=0; next}
+    in_t && /^[^ ]/ {in_t=0}
+    in_c && /enabled:/ {gsub(/.*: */,""); gsub(/["'"'"' ]/,""); print; exit}
+  ' "$HOST_FILE" 2>/dev/null || echo "false")
+  [[ -z "$pull_enabled" ]] && pull_enabled="true"
+  [[ -z "$capture_enabled" ]] && capture_enabled="false"
+
+  echo "Applying timers from ${HOST_FILE}: pull=${pull_enabled} capture=${capture_enabled}"
+  if [[ "$pull_enabled" == "true" ]]; then
+    systemctl --user enable --now dotfiles-pull.timer
+  else
+    systemctl --user disable --now dotfiles-pull.timer || true
+  fi
+  if [[ "$capture_enabled" == "true" ]]; then
+    systemctl --user enable --now dotfiles-capture.timer
+  else
+    systemctl --user disable --now dotfiles-capture.timer || true
+  fi
+}
+
+timer_set() {
+  local name="${1:-}" state="${2:-}"
+  if [[ "$name" != "pull" && "$name" != "capture" ]]; then
+    echo "Usage: dotctl timers <start|stop> <pull|capture>" >&2; exit 1
+  fi
+  if [[ "$state" != "true" && "$state" != "false" ]]; then
+    echo "internal: state must be true/false" >&2; exit 1
+  fi
+  if [[ ! -f "$HOST_FILE" ]]; then
+    echo "Missing $HOST_FILE" >&2; exit 1
+  fi
+  # update enabled: for the named timer block (simple in-place awk replacement)
+  local tmp
+  tmp=$(mktemp)
+  awk -v target="$name" -v val="$state" '
+    /^timers:/ {in_t=1}
+    in_t && $0 ~ "^  "target":" {in_target=1}
+    in_t && /^  [a-z]+:/ && $0 !~ "^  "target":" {in_target=0}
+    in_target && /^[[:space:]]+enabled:/ {sub(/enabled:.*/, "enabled: "val); in_target=0}
+    {print}
+  ' "$HOST_FILE" > "$tmp" && mv "$tmp" "$HOST_FILE"
+  echo "Set timers.${name}.enabled=${state} in ${HOST_FILE}"
+  timers_apply
+}
 
 case "$cmd" in
   discover)
     echo "=== Hosts ==="
-    find hosts -name 'host.yaml' 2>/dev/null | while read -r f; do echo "  $f"; done
+    find hosts -name 'host.yaml' ! -path '*/_template/*' 2>/dev/null | sort | while read -r f; do echo "  $f"; done
     echo "=== Packages ==="
     for p in packages/*/; do
       [ -d "$p" ] || continue
@@ -23,7 +112,7 @@ case "$cmd" in
     git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "  (unknown)"
     ;;
   plan)
-    echo "Plan: would run bootstrap/stow/validate based on current state"
+    echo "Plan: dry-run bootstrap (no live apply)."
     ./scripts/bootstrap.sh --dry-run "$@"
     ;;
   diff)
@@ -32,44 +121,79 @@ case "$cmd" in
     echo "=== Untracked (non-ignored) ==="
     git ls-files --others --exclude-standard 2>/dev/null || true
     ;;
-  apply)
-    ./scripts/stow.sh "$@"
-    ;;
-  verify)
-    ./scripts/validate.sh "$@"
-    ;;
-  status)
-    echo "=== dotctl status ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
-    echo "Hooks wired: $(git config core.hooksPath 2>/dev/null || echo 'NOT SET')"
-    echo "Host manifests:"
-    find hosts -name 'host.yaml' 2>/dev/null | wc -l | xargs echo "  count:"
-    echo "Packages:"
-    find packages -mindepth 1 -maxdepth 1 -type d ! -name 'manifests' | wc -l | xargs echo "  count:"
-    echo "State: synced (structure valid)"
-    ;;
   drift)
-    echo "=== dotctl drift ==="
+    echo "=== dotctl drift (read-only) ==="
     if git diff --quiet && git diff --cached --quiet; then
-      echo "No local drift detected."
+      echo "No local drift detected in repo working tree."
     else
       echo "Local changes detected (not committed):"
       git diff --name-only
       git diff --cached --name-only
     fi
     ;;
-  *)
+  apply)
+    echo "NOTE: apply runs stow (symlinks). It does NOT auto-run unless you asked."
+    ./scripts/stow.sh "$@"
+    ;;
+  sync)
+    ./scripts/pull-updates.sh "$@"
+    ;;
+  capture)
+    ./scripts/push-changes.sh "$@"
+    ;;
+  verify)
+    ./scripts/validate.sh "$@"
+    ;;
+  status)
+    echo "=== dotctl status ==="
+    echo "Host: ${HOSTNAME}"
+    echo "Branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+    echo "Follow: $(cfg_get follow main)"
+    echo "Hooks wired: $(git config core.hooksPath 2>/dev/null || echo 'NOT SET')"
+    echo "Timers.pull.enabled: $(awk '/^  pull:/{p=1} p&&/enabled:/{gsub(/.*: */,"");gsub(/ /,"");print; exit}' "$HOST_FILE" 2>/dev/null || echo true)"
+    echo "Timers.capture.enabled: $(awk '/^  capture:/{p=1} p&&/enabled:/{gsub(/.*: */,"");gsub(/ /,"");print; exit}' "$HOST_FILE" 2>/dev/null || echo false)"
+    echo "Sync.auto_stow: $(cfg_get auto_stow false)"
+    echo "Host config: ${HOST_FILE}$([ -f "$HOST_FILE" ] && echo " (present)" || echo " (missing)")"
+    echo "Packages: $(find packages -mindepth 1 -maxdepth 1 -type d ! -name "manifests" | wc -l | tr -d ' ')"
+    ;;
+  config)
+    show_config
+    ;;
+  timers)
+    sub="${1:-status}"; shift || true
+    case "$sub" in
+      apply) timers_apply ;;
+      start) timer_set "${1:-}" true ;;
+      stop)  timer_set "${1:-}" false ;;
+      status)
+        echo "pull.enabled=$(awk '/^  pull:/{p=1} p&&/enabled:/{gsub(/.*: */,"");gsub(/ /,"");print; exit}' "$HOST_FILE" 2>/dev/null || echo true)"
+        echo "capture.enabled=$(awk '/^  capture:/{p=1} p&&/enabled:/{gsub(/.*: */,"");gsub(/ /,"");print; exit}' "$HOST_FILE" 2>/dev/null || echo false)"
+        if have_cmd systemctl; then
+          if systemctl --user is-enabled dotfiles-pull.timer >/dev/null 2>&1; then echo "pull.timer=enabled"; else echo "pull.timer=not-enabled"; fi
+          if systemctl --user is-enabled dotfiles-capture.timer >/dev/null 2>&1; then echo "capture.timer=enabled"; else echo "capture.timer=not-enabled"; fi
+        fi
+        ;;
+      *) echo "Usage: dotctl timers <apply|status|start|stop> [pull|capture]" >&2; exit 1 ;;
+    esac
+    ;;
+  help|*)
     cat << 'EOF'
 Usage: dotctl <command> [args]
 
 Commands:
-  discover  List hosts and packages
-  plan      Show what would be done (dry-run)
-  diff      Show drift without touching git
-  apply     Apply configuration (runs stow)
-  verify    Run validation
-  status    Show current status
-  drift     Report local drift without touching git
+  status     Show effective status/config summary
+  config     Show full host config
+  drift      Show local drift (read-only)
+  diff       Show diff summary (read-only)
+  discover   List hosts and packages
+  plan       Dry-run bootstrap (no apply)
+  sync       Fetch + merge origin/<follow> into machine/<host> (no stow by default)
+  capture    Policy-gated commit+push of allow-listed changes (machine branch only)
+  apply      Run stow explicitly (makes symlinks) — NEVER automatic
+  verify     Run validation
+  timers     apply|status|start|stop [pull|capture] (reads hosts/<host>/host.yaml)
+
+Safety: live configs are never overwritten unless you explicitly run apply/stow.
 EOF
     ;;
 esac

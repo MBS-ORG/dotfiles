@@ -1,0 +1,10 @@
+[Unit]
+Description=Dotfiles pull+merge from follow branch (safe, no auto-stow)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.config/dotfiles
+ExecStart=%h/.config/dotfiles/scripts/pull-updates.sh
+Nice=10
