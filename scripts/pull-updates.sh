@@ -51,6 +51,18 @@ echo "Machine branch: ${MACHINE_BRANCH}"
 echo "Follow: ${FOLLOW}"
 echo "Auto-stow: ${DO_STOW}"
 
+# Guard: never run checkout/merge over a dirty tracked tree (would fail or risk live drift).
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  echo "ERROR: tracked working tree has uncommitted changes; aborting pull (no force checkout)." >&2
+  echo "  Review with './scripts/dotctl drift', then commit via './scripts/dotctl capture'" >&2
+  echo "  (on ${MACHINE_BRANCH}, allow-list + secret scan) or resolve manually." >&2
+  exit 1
+fi
+if [[ -d "$(git rev-parse --git-path rebase-merge)" || -d "$(git rev-parse --git-path rebase-apply)" ]]; then
+  echo "ERROR: rebase in progress; finish or abort it before pulling (merge-only policy)." >&2
+  exit 1
+fi
+
 echo "1. Fetching all remotes..."
 git fetch --all --prune
 

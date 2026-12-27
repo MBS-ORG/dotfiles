@@ -1,3 +1,5 @@
+> **Historical / migration archive — NOT current policy.** See root `AGENTS.md` and `README.md` for current rules.
+
 # AGENTS.md
 
 ## What this repo is
