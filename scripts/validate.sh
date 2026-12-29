@@ -79,10 +79,19 @@ ci_install() {
   local pkg=$1
   if ! command -v "$pkg" &>/dev/null; then
     if command -v apt-get &>/dev/null; then
-      INFO "CI: installing $pkg..."
+      INFO "CI: installing $pkg (apt)..."
       sudo apt-get install -y --no-install-recommends "$pkg" &>/dev/null || WARN "Could not install $pkg (continuing)"
+    elif command -v pacman &>/dev/null; then
+      INFO "CI: installing $pkg (pacman)..."
+      sudo pacman -S --needed --noconfirm "$pkg" &>/dev/null || WARN "Could not install $pkg (continuing)"
+    elif command -v dnf &>/dev/null; then
+      INFO "CI: installing $pkg (dnf)..."
+      sudo dnf install -y "$pkg" &>/dev/null || WARN "Could not install $pkg (continuing)"
+    elif command -v zypper &>/dev/null; then
+      INFO "CI: installing $pkg (zypper)..."
+      sudo zypper --non-interactive install --no-recommends "$pkg" &>/dev/null || WARN "Could not install $pkg (continuing)"
     elif command -v brew &>/dev/null; then
-      INFO "CI: installing $pkg..."
+      INFO "CI: installing $pkg (brew)..."
       brew install "$pkg" &>/dev/null || WARN "Could not install $pkg (continuing)"
     fi
   fi

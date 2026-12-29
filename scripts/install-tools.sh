@@ -40,28 +40,83 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# ── OS detection ─────────────────────────────────────────────────────────────
+# ── OS / distro / package-manager detection ──────────────────────────────
 # shellcheck disable=SC2034
 ARCH="$(uname -m)"
-if [[ -n "$DOTFILES_OS" ]]; then
-  case "$DOTFILES_OS" in
-    wsl|linux) IS_LINUX=1; IS_MACOS=0 ;;
-    macos)     IS_LINUX=0; IS_MACOS=1 ;;
-    *)
-      echo "Unsupported OS: $DOTFILES_OS. Expected wsl, linux, or macos."
-      exit 1
-      ;;
-  esac
-else
+DISTRO_ID=""
+DISTRO_LIKE=""
+PKG_MGR=""
+AUR_HELPER=""
+
+detect_os_kind() {
+  if [[ -n "$DOTFILES_OS" ]]; then
+    case "$DOTFILES_OS" in
+      wsl|linux) echo "linux" ;;
+      macos)     echo "macos" ;;
+      *) echo "unknown" ;;
+    esac
+    return
+  fi
   case "$(uname -s)" in
-    Linux)  IS_LINUX=1; IS_MACOS=0 ;;
-    Darwin) IS_LINUX=0; IS_MACOS=1 ;;
-    *)
-      echo "Unsupported OS: $(uname -s). Expected Linux or Darwin."
-      exit 1
-      ;;
+    Linux)  echo "linux" ;;
+    Darwin) echo "macos" ;;
+    *)      echo "unknown" ;;
   esac
+}
+
+OS_KIND="$(detect_os_kind)"
+if [[ "$OS_KIND" == "linux" ]]; then IS_LINUX=1; IS_MACOS=0;
+elif [[ "$OS_KIND" == "macos" ]]; then IS_LINUX=0; IS_MACOS=1;
+else
+  echo "Unsupported OS: ${DOTFILES_OS:-$(uname -s)}. Expected wsl, linux, or macos."
+  exit 1
 fi
+
+if [[ "$IS_LINUX" -eq 1 && -r /etc/os-release ]]; then
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  DISTRO_ID="${ID:-}"
+  DISTRO_LIKE="${ID_LIKE:-}"
+fi
+
+is_arch_like() { [[ "$DISTRO_ID" == "arch" || "$DISTRO_ID" == "cachyos" || "$DISTRO_ID" == "endeavouros" || "$DISTRO_ID" == "manjaro" || " $DISTRO_LIKE " == *" arch "* ]]; }
+is_debian_like() { [[ "$DISTRO_ID" == "debian" || "$DISTRO_ID" == "ubuntu" || "$DISTRO_ID" == "linuxmint" || "$DISTRO_ID" == "pop" || " $DISTRO_LIKE " == *" debian "* || " $DISTRO_LIKE " == *" ubuntu "* ]]; }
+
+if [[ "$IS_MACOS" -eq 1 ]]; then
+  PKG_MGR="brew"
+elif is_arch_like && command -v pacman &>/dev/null; then
+  PKG_MGR="pacman"
+elif is_debian_like && command -v apt-get &>/dev/null; then
+  PKG_MGR="apt"
+elif command -v pacman &>/dev/null; then
+  PKG_MGR="pacman"
+elif command -v apt-get &>/dev/null; then
+  PKG_MGR="apt"
+elif command -v dnf &>/dev/null; then
+  PKG_MGR="dnf"
+elif command -v zypper &>/dev/null; then
+  PKG_MGR="zypper"
+elif command -v brew &>/dev/null; then
+  PKG_MGR="brew"
+fi
+
+if command -v yay &>/dev/null; then AUR_HELPER="yay"; elif command -v paru &>/dev/null; then AUR_HELPER="paru"; fi
+
+as_root() {
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then "$@"; elif command -v sudo &>/dev/null; then sudo "$@"; else print_err "sudo required but not found: $*"; return 1; fi
+}
+
+pkg_install() {
+  [[ $# -eq 0 ]] && return 0
+  case "$PKG_MGR" in
+    pacman) as_root pacman -S --needed --noconfirm "$@" ;;
+    apt)    as_root apt-get install -y --no-install-recommends "$@" ;;
+    dnf)    as_root dnf install -y "$@" ;;
+    zypper) as_root zypper --non-interactive install --no-recommends "$@" ;;
+    brew)   brew install "$@" ;;
+    *) print_warn "No supported package manager for: $*"; return 1 ;;
+  esac
+}
 
 # ── Colors ───────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -105,27 +160,55 @@ request_sudo
 # PHASE 1: System Packages
 ###############################################################################
 print_header "Phase 1: System Packages"
+print_info "Detected: os=${OS_KIND} distro=${DISTRO_ID:-unknown} pkg_mgr=${PKG_MGR:-none} aur=${AUR_HELPER:-none}"
 
 if [ "$IS_LINUX" -eq 1 ]; then
-  print_info "Updating package lists..."
-  sudo apt-get update -qq
+  case "$PKG_MGR" in
+    apt)
+      print_info "Updating package lists..."
+      as_root apt-get update -qq
+      print_info "Installing system packages (apt)..."
+      as_root apt-get install -y --no-install-recommends \
+        build-essential \
+        curl wget git unzip \
+        ca-certificates gnupg lsb-release software-properties-common apt-transport-https \
+        ripgrep fd-find bat jq \
+        tmux btop stow \
+        zsh fish direnv fzf make
+      ;;
+    pacman)
+      print_info "Syncing package databases (pacman)..."
+      as_root pacman -Sy --noconfirm
+      print_info "Installing system packages (pacman)..."
+      as_root pacman -S --needed --noconfirm \
+        base-devel \
+        curl wget git unzip \
+        ca-certificates gnupg \
+        ripgrep fd bat jq \
+        tmux btop stow \
+        zsh fish direnv fzf make
+      ;;
+    dnf)
+      print_info "Installing system packages (dnf)..."
+      as_root dnf install -y @development-tools curl wget git unzip ca-certificates gnupg2 ripgrep fd-find bat jq tmux btop stow zsh fish direnv fzf make
+      ;;
+    zypper)
+      print_info "Installing system packages (zypper)..."
+      as_root zypper --non-interactive install --no-recommends -t pattern devel_basis || true
+      as_root zypper --non-interactive install --no-recommends curl wget git unzip ca-certificates gpg2 ripgrep fd bat jq tmux btop stow zsh fish direnv fzf make
+      ;;
+    *)
+      print_warn "No supported Linux package manager detected; skipping system package install"
+      ;;
+  esac
 
-  print_info "Installing system packages..."
-  sudo apt-get install -y --no-install-recommends \
-    build-essential \
-    curl wget git unzip \
-    ca-certificates gnupg lsb-release software-properties-common apt-transport-https \
-    ripgrep fd-find bat jq \
-    tmux btop stow \
-    zsh fish direnv fzf make
-
-  # Symlink fd and bat to standard names
+  # Symlink fd and bat to standard names (Debian/Ubuntu naming)
   if cmdexists fdfind && ! cmdexists fd; then
-    sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
+    as_root ln -sf "$(command -v fdfind)" /usr/local/bin/fd
     print_ok "Symlinked fd-find → fd"
   fi
   if cmdexists batcat && ! cmdexists bat; then
-    sudo ln -sf "$(which batcat)" /usr/local/bin/bat
+    as_root ln -sf "$(command -v batcat)" /usr/local/bin/bat
     print_ok "Symlinked batcat → bat"
   fi
 
@@ -231,29 +314,41 @@ install_binary() {
 
 # eza (modern ls)
 if ! cmdexists eza; then
-  print_info "Installing eza via apt..."
+  print_info "Installing eza..."
   if [ "$IS_LINUX" -eq 1 ]; then
-    sudo apt-get install -y eza 2>/dev/null || {
-      print_warn "eza not in apt repos; falling back to cargo..."
+    case "$PKG_MGR" in
+      apt)    as_root apt-get install -y eza 2>/dev/null || true ;;
+      pacman) as_root pacman -S --needed --noconfirm eza 2>/dev/null || true ;;
+      dnf)    as_root dnf install -y eza 2>/dev/null || true ;;
+    esac
+    if ! cmdexists eza; then
+      print_warn "eza not available via package manager; falling back to cargo..."
       cargo install eza --locked 2>/dev/null || print_warn "eza install failed"
-    }
+    fi
   else
     brew install eza 2>/dev/null || cargo install eza --locked 2>/dev/null || true
   fi
 fi
 
-# zoxide (smart cd) — prefer binary
+# zoxide (smart cd) — prefer package manager, then official installer
 if ! cmdexists zoxide; then
   print_info "Installing zoxide..."
   if [ "$IS_LINUX" -eq 1 ]; then
-    # Use the official installer (detects platform)
-    tmpfile=$(mktemp)
-    if curl -fsSL https://zoxide.joev.io/install.sh -o "$tmpfile" 2>/dev/null && sh "$tmpfile" 2>/dev/null; then
-      rm -f "$tmpfile"
-      print_ok "zoxide installed"
-    else
-      print_warn "zoxide installer failed, falling back to cargo..."
-      cargo install zoxide --locked 2>/dev/null || true
+    case "$PKG_MGR" in
+      pacman) as_root pacman -S --needed --noconfirm zoxide 2>/dev/null || true ;;
+      apt)    as_root apt-get install -y zoxide 2>/dev/null || true ;;
+      dnf)    as_root dnf install -y zoxide 2>/dev/null || true ;;
+    esac
+    if ! cmdexists zoxide; then
+      tmpfile=$(mktemp)
+      if curl -fsSL https://zoxide.joev.io/install.sh -o "$tmpfile" 2>/dev/null && sh "$tmpfile" 2>/dev/null; then
+        rm -f "$tmpfile"
+        print_ok "zoxide installed"
+      else
+        rm -f "$tmpfile"
+        print_warn "zoxide installer failed, falling back to cargo..."
+        cargo install zoxide --locked 2>/dev/null || true
+      fi
     fi
   else
     brew install zoxide 2>/dev/null || cargo install zoxide --locked 2>/dev/null || true
@@ -319,27 +414,40 @@ print_header "Phase 7: Lazygit"
 
 if ! cmdexists lazygit; then
   if [ "$IS_LINUX" -eq 1 ]; then
-    print_info "Installing lazygit..."
-    lg_ver="$(curl -s https://api.github.com/repos/jesseduffield/lazygit/releases/latest \
-      | jq -r '.tag_name' 2>/dev/null | sed 's/^v//')"
-    if [[ -z "$lg_ver" ]]; then
-      print_warn "Could not determine lazygit version — skipping"
-    else
-      case "$ARCH" in
-        x86_64|amd64)   lg_arch="x86_64" ;;
-        aarch64|arm64)  lg_arch="arm64" ;;
-        *) print_warn "Unsupported arch for lazygit: $ARCH — skipping"; lg_arch="" ;;
-      esac
-      if [[ -n "$lg_arch" ]]; then
-        lg_url="https://github.com/jesseduffield/lazygit/releases/latest/download/lazygit_${lg_ver}_Linux_${lg_arch}.tar.gz"
-        if curl -fsSL "$lg_url" -o /tmp/lazygit.tar.gz; then
-          CLEANUP_FILES+=("/tmp/lazygit.tar.gz")
-          tar xf /tmp/lazygit.tar.gz -C /tmp lazygit
-          sudo install /tmp/lazygit /usr/local/bin/
-          rm -f /tmp/lazygit /tmp/lazygit.tar.gz
-          print_ok "lazygit ${lg_ver} installed"
-        else
-          print_warn "lazygit download failed — skipping"
+    installed_lg=0
+    case "$PKG_MGR" in
+      pacman)
+        print_info "Installing lazygit (pacman)..."
+        if as_root pacman -S --needed --noconfirm lazygit 2>/dev/null; then installed_lg=1; fi
+        ;;
+      dnf)
+        print_info "Installing lazygit (dnf/copertura)..."
+        if as_root dnf install -y lazygit 2>/dev/null; then installed_lg=1; fi
+        ;;
+    esac
+    if [[ "$installed_lg" -eq 0 ]]; then
+      print_info "Installing lazygit (release binary)..."
+      lg_ver="$(curl -s https://api.github.com/repos/jesseduffield/lazygit/releases/latest \
+        | jq -r '.tag_name' 2>/dev/null | sed 's/^v//')"
+      if [[ -z "$lg_ver" || "$lg_ver" == "null" ]]; then
+        print_warn "Could not determine lazygit version — skipping"
+      else
+        case "$ARCH" in
+          x86_64|amd64)   lg_arch="x86_64" ;;
+          aarch64|arm64)  lg_arch="arm64" ;;
+          *) print_warn "Unsupported arch for lazygit: $ARCH — skipping"; lg_arch="" ;;
+        esac
+        if [[ -n "${lg_arch:-}" ]]; then
+          lg_url="https://github.com/jesseduffield/lazygit/releases/latest/download/lazygit_${lg_ver}_Linux_${lg_arch}.tar.gz"
+          if curl -fsSL "$lg_url" -o /tmp/lazygit.tar.gz; then
+            CLEANUP_FILES+=("/tmp/lazygit.tar.gz")
+            tar xf /tmp/lazygit.tar.gz -C /tmp lazygit
+            as_root install /tmp/lazygit /usr/local/bin/
+            rm -f /tmp/lazygit /tmp/lazygit.tar.gz
+            print_ok "lazygit ${lg_ver} installed"
+          else
+            print_warn "lazygit download failed — skipping"
+          fi
         fi
       fi
     fi
@@ -351,7 +459,7 @@ else
 fi
 
 ###############################################################################
-# PHASE 8: GitHub CLI (if not installed via apt/brew)
+# PHASE 8: GitHub CLI (if not installed via package manager)
 ###############################################################################
 print_header "Phase 8: GitHub CLI"
 
@@ -359,15 +467,47 @@ if cmdexists gh; then
   print_info "GitHub CLI already installed ($(gh --version 2>/dev/null | head -1))"
 else
   if [ "$IS_LINUX" -eq 1 ]; then
-    print_info "Installing GitHub CLI..."
-    curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg 2>/dev/null
-    sudo chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
-    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-      | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
-    sudo apt-get update -qq
-    sudo apt-get install -y gh
-    print_ok "GitHub CLI installed"
+    case "$PKG_MGR" in
+      pacman)
+        print_info "Installing GitHub CLI (pacman)..."
+        if as_root pacman -S --needed --noconfirm github-cli; then
+          print_ok "GitHub CLI installed"
+        else
+          print_warn "GitHub CLI install failed"
+        fi
+        ;;
+      apt)
+        print_info "Installing GitHub CLI (apt)..."
+        curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+          | as_root dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg 2>/dev/null
+        as_root chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+        arch_deb="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
+        echo "deb [arch=${arch_deb} signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+          | as_root tee /etc/apt/sources.list.d/github-cli.list > /dev/null
+        as_root apt-get update -qq
+        as_root apt-get install -y gh
+        print_ok "GitHub CLI installed"
+        ;;
+      dnf)
+        print_info "Installing GitHub CLI (dnf)..."
+        if as_root dnf install -y gh; then
+          print_ok "GitHub CLI installed"
+        else
+          print_warn "GitHub CLI install failed"
+        fi
+        ;;
+      zypper)
+        print_info "Installing GitHub CLI (zypper)..."
+        if as_root zypper --non-interactive install gh; then
+          print_ok "GitHub CLI installed"
+        else
+          print_warn "GitHub CLI install failed"
+        fi
+        ;;
+      *)
+        print_warn "No supported package manager for GitHub CLI; install manually"
+        ;;
+    esac
   else
     brew install gh 2>/dev/null || true
   fi
