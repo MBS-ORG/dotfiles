@@ -10,6 +10,8 @@ ok()    { printf "\033[1;32m[OK]\033[0m    %s\n" "$*"; }
 # ── Defaults ─────────────────────────────────────────────────────────────
 DRY_RUN=false
 DESKTOP=false
+HEADLESS=false
+INSTALL_MANIFESTS=false
 ENABLE_TIMERS=false
 REPO_URL="https://github.com/MBS-ORG/dotfiles.git"
 REPO_DIR="${HOME}/.config/dotfiles"
@@ -23,17 +25,19 @@ parse_args() {
 Usage: bootstrap.sh [OPTIONS]
 
 Options:
-  --help       Show this help
-  --dry-run    Simulate without making changes
-  --desktop    Full desktop setup (fonts, KDE, GUI tools)
-  --headless   Server/SSH-only setup (minimal deps)
-  --enable-timers  Install systemd user timer units (does NOT enable by default)
+  --help               Show this help
+  --dry-run            Simulate without making changes
+  --desktop            Full desktop setup (desktop font package)
+  --headless           Server/SSH-only setup (minimal deps)
+  --install-manifests  Install packages from manifests/<platform> (opt-in; base deps only by default)
+  --enable-timers      Install systemd user timer units (does NOT enable by default)
 USAGE
         exit 0
         ;;
       --dry-run) DRY_RUN=true ;;
       --desktop) DESKTOP=true ;;
-      --headless) ;;
+      --headless) HEADLESS=true ;; # explicit minimal mode (default behavior)
+      --install-manifests) INSTALL_MANIFESTS=true ;;
       --enable-timers) ENABLE_TIMERS=true ;;
       *) error "Unknown option: $1"; exit 1 ;;
     esac
@@ -61,6 +65,13 @@ ensure_step() {
   fi
 }
 
+# ── Platform / package-manager detection ────────────────────────────────
+OS="unknown"
+DISTRO_ID=""
+DISTRO_LIKE=""
+PKG_MGR=""
+AUR_HELPER=""
+
 detect_os() {
   case "$(uname -s)" in
     Linux)
@@ -77,26 +88,243 @@ detect_os() {
   esac
 }
 
-ensure_deps() {
-  local os="${OS:-$(detect_os)}"
-  info "Detected OS: ${os} (WSL_DISTRO_NAME=${WSL_DISTRO_NAME:-unset})"
+detect_distro() {
+  DISTRO_ID=""
+  DISTRO_LIKE=""
+  if [[ -r /etc/os-release ]]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    DISTRO_ID="${ID:-}"
+    DISTRO_LIKE="${ID_LIKE:-}"
+  fi
+}
 
-  case "$os" in
-    wsl|linux)
-      local pkgs=(git stow zsh bash tmux ripgrep curl)
-      if $DESKTOP; then pkgs+=(fonts-firacode); fi
-      run sudo apt-get update -qq
-      run sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
-      ;;
+is_arch_like() {
+  [[ "$DISTRO_ID" == "arch" || "$DISTRO_ID" == "cachyos" || "$DISTRO_ID" == "endeavouros" || "$DISTRO_ID" == "manjaro" || " $DISTRO_LIKE " == *" arch "* ]]
+}
+
+is_debian_like() {
+  [[ "$DISTRO_ID" == "debian" || "$DISTRO_ID" == "ubuntu" || "$DISTRO_ID" == "linuxmint" || "$DISTRO_ID" == "pop" || " $DISTRO_LIKE " == *" debian "* || " $DISTRO_LIKE " == *" ubuntu "* ]]
+}
+
+detect_aur_helper() {
+  AUR_HELPER=""
+  if command -v yay &>/dev/null; then
+    AUR_HELPER="yay"
+  elif command -v paru &>/dev/null; then
+    AUR_HELPER="paru"
+  fi
+}
+
+as_root() {
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    "$@"
+  elif command -v sudo &>/dev/null; then
+    sudo "$@"
+  else
+    error "sudo required but not found: $*"
+    return 1
+  fi
+}
+
+detect_pkg_mgr() {
+  PKG_MGR=""
+  case "$OS" in
     macos)
-      local pkgs=(git stow zsh bash tmux ripgrep curl)
-      run brew update
-      run brew install "${pkgs[@]}"
+      command -v brew &>/dev/null && PKG_MGR="brew"
       ;;
-    *)
-      warn "Unknown OS — assuming stow, zsh, git are available"
+    wsl|linux)
+      if is_arch_like && command -v pacman &>/dev/null; then
+        PKG_MGR="pacman"
+      elif is_debian_like && command -v apt-get &>/dev/null; then
+        PKG_MGR="apt"
+      elif command -v pacman &>/dev/null; then
+        PKG_MGR="pacman"
+      elif command -v apt-get &>/dev/null; then
+        PKG_MGR="apt"
+      elif command -v dnf &>/dev/null; then
+        PKG_MGR="dnf"
+      elif command -v zypper &>/dev/null; then
+        PKG_MGR="zypper"
+      elif command -v brew &>/dev/null; then
+        PKG_MGR="brew"
+      fi
       ;;
   esac
+}
+
+pkg_update() {
+  case "$PKG_MGR" in
+    pacman) info "pacman: will refresh DB during install (single transaction)" ;;
+    apt)    run as_root apt-get update -qq ;;
+    dnf)    run as_root dnf makecache -q ;;
+    zypper) run as_root zypper --non-interactive refresh ;;
+    brew)   run brew update ;;
+    "")     warn "No supported package manager detected; skipping package update" ;;
+    *)      warn "Unsupported package manager: $PKG_MGR" ;;
+  esac
+}
+
+pkg_install() {
+  # Install named packages for the current manager. Args are logical package
+  # names already mapped for the target manager.
+  [[ $# -eq 0 ]] && return 0
+  case "$PKG_MGR" in
+    pacman) run as_root pacman -Sy --needed --noconfirm "$@" ;;
+    apt)    run as_root apt-get install -y --no-install-recommends "$@" ;;
+    dnf)    run as_root dnf install -y "$@" ;;
+    zypper) run as_root zypper --non-interactive install --no-recommends "$@" ;;
+    brew)   run brew install "$@" ;;
+    "")
+      warn "No supported package manager detected; cannot install: $*"
+      warn "Install these manually, then re-run bootstrap."
+      return 1
+      ;;
+    *) warn "Unsupported package manager: $PKG_MGR"; return 1 ;;
+  esac
+}
+
+map_base_packages() {
+  # Echo base packages for the current manager (space-separated).
+  case "$PKG_MGR" in
+    pacman|apt|dnf|zypper|brew)
+      echo "git stow zsh bash tmux ripgrep curl"
+      ;;
+    *) echo "git stow zsh bash tmux ripgrep curl" ;;
+  esac
+}
+
+map_desktop_packages() {
+  # Echo optional desktop packages for the current manager.
+  case "$PKG_MGR" in
+    apt)    echo "fonts-firacode" ;;
+    pacman) echo "ttf-fira-code" ;;
+    dnf)    echo "fira-code-fonts" ;;
+    zypper) echo "fira-code-fonts" ;;
+    brew)   echo "" ;; # macOS font install uses casks; skip in bootstrap
+    *)      echo "" ;;
+  esac
+}
+
+ensure_deps() {
+  OS="$(detect_os)"
+  detect_distro
+  detect_pkg_mgr
+  detect_aur_helper
+
+  info "Detected OS: ${OS} (distro=${DISTRO_ID:-unknown} like=${DISTRO_LIKE:-unknown} pkg_mgr=${PKG_MGR:-none} aur=${AUR_HELPER:-none} WSL_DISTRO_NAME=${WSL_DISTRO_NAME:-unset})"
+
+  if [[ -z "$PKG_MGR" ]]; then
+    warn "No supported package manager found. Assuming required tools are installed."
+    warn "Supported managers: pacman(+yay/paru), apt-get, dnf, zypper, brew."
+    return 0
+  fi
+
+  local -a pkgs=()
+  local p
+  # shellcheck disable=SC2207
+  pkgs=($(map_base_packages))
+  if $DESKTOP; then
+    # shellcheck disable=SC2207
+    local -a desktop_pkgs=($(map_desktop_packages))
+    for p in "${desktop_pkgs[@]}"; do
+      [[ -n "$p" ]] && pkgs+=("$p")
+    done
+  fi
+
+  pkg_update
+  pkg_install "${pkgs[@]}"
+
+  if $INSTALL_MANIFESTS; then
+    install_manifests
+  else
+    info "Manifest install skipped (base deps only). Use --install-manifests to opt in."
+  fi
+}
+
+install_manifest_file() {
+  local file="$1" kind="$2"
+  [[ -f "$file" ]] || { info "No ${kind} manifest at ${file}; skipping"; return 0; }
+  # Read non-empty, non-comment lines.
+  local -a items=()
+  mapfile -t items < <(grep -Ev '^\s*(#|$)' "$file" || true)
+  [[ ${#items[@]} -eq 0 ]] && { info "${kind} manifest is empty; skipping"; return 0; }
+  info "Installing ${#items[@]} package(s) from ${file}"
+
+  case "$kind" in
+    pacman)
+      if [[ "$PKG_MGR" != "pacman" ]]; then
+        warn "pacman manifest present but pacman not active; skipping ${file}"; return 0
+      fi
+      # --needed keeps it idempotent; manifests are explicit.
+      run as_root pacman -Sy --needed --noconfirm -- "${items[@]}"
+      ;;
+    aur)
+      if [[ -z "$AUR_HELPER" ]]; then
+        warn "AUR manifest present but no yay/paru found; skipping ${file}"
+        warn "Install yay or paru, then re-run with --install-manifests."
+        return 0
+      fi
+      # AUR helpers must not run as root.
+      if $DRY_RUN; then
+        info "[DRY-RUN] $AUR_HELPER -S --needed --noconfirm -- ${items[*]}"
+      else
+        info "$AUR_HELPER -S --needed --noconfirm -- <${#items[@]} packages>"
+        "$AUR_HELPER" -S --needed --noconfirm -- "${items[@]}"
+      fi
+      ;;
+    dpkg)
+      if [[ "$PKG_MGR" != "apt" ]]; then
+        warn "dpkg manifest present but apt not active; skipping ${file}"; return 0
+      fi
+      run as_root apt-get install -y --no-install-recommends -- "${items[@]}"
+      ;;
+    brew)
+      if [[ "$PKG_MGR" != "brew" ]]; then
+        warn "brew manifest present but brew not active; skipping ${file}"; return 0
+      fi
+      run brew install "${items[@]}"
+      ;;
+    flatpak)
+      if ! command -v flatpak &>/dev/null; then
+        warn "flatpak manifest present but flatpak not installed; skipping ${file}"; return 0
+      fi
+      if $DRY_RUN; then
+        info "[DRY-RUN] flatpak install -y -- ${items[*]}"
+      else
+        local app
+        for app in "${items[@]}"; do
+          run flatpak install -y --noninteractive "$app" || warn "flatpak install failed for $app (continuing)"
+        done
+      fi
+      ;;
+    *) warn "Unknown manifest kind '$kind' for $file; skipping" ;;
+  esac
+}
+
+install_manifests() {
+  local mdir="${REPO_DIR}/manifests"
+  if [[ ! -d "$mdir" ]]; then
+    warn "No manifests directory at ${mdir}; skipping manifest install"
+    return 0
+  fi
+  info "Installing from manifests (opt-in; platform=${PKG_MGR:-unknown})"
+  case "$PKG_MGR" in
+    pacman)
+      install_manifest_file "${mdir}/pacman.txt" "pacman"
+      install_manifest_file "${mdir}/aur.txt" "aur"
+      ;;
+    apt)
+      install_manifest_file "${mdir}/dpkg.txt" "dpkg"
+      ;;
+    brew)
+      install_manifest_file "${mdir}/brew.txt" "brew"
+      ;;
+  esac
+  # Flatpak is cross-distro (opt-in, desktop-oriented).
+  if $DESKTOP || $INSTALL_MANIFESTS; then
+    install_manifest_file "${mdir}/flatpak.txt" "flatpak"
+  fi
 }
 
 ensure_repo() {
@@ -217,7 +445,7 @@ change_shell() {
     local zsh_path
     zsh_path="$(command -v zsh)"
     if [[ "${SHELL:-}" != "$zsh_path" ]]; then
-      grep -q "^${zsh_path}$" /etc/shells 2>/dev/null || echo "$zsh_path" | sudo tee -a /etc/shells >/dev/null || true
+      grep -q "^${zsh_path}$" /etc/shells 2>/dev/null || echo "$zsh_path" | as_root tee -a /etc/shells >/dev/null || true
       chsh -s "$zsh_path" || true
     else
       info "Shell is already zsh"
@@ -250,13 +478,17 @@ check_tool() {
 
 main() {
   parse_args "$@"
+  # HEADLESS is the default/minimal mode; kept as an explicit, visible flag.
+  : "${HEADLESS}"
   echo "═══════════════════════════════════════════════════════════════"
   info "Dotfiles Bootstrap (GitOps)"
   echo "═══════════════════════════════════════════════════════════════"
   info "Repo: ${REPO_URL}"
   info "Target: ${REPO_DIR}"
 
-  ensure_step "install dependencies" ensure_deps
+  # Run detection + package install (internally respects --dry-run via run()).
+  info "ensure: install dependencies"
+  ensure_deps
   ensure_step "clone/pull repository" ensure_repo
   ensure_step "ensure host manifest" ensure_host_manifest
   ensure_step "wire git hooks (core.hooksPath)" ensure_git_hooks

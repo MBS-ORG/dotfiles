@@ -6,10 +6,24 @@ mkdir -p manifests
 
 echo "Generating manifests..."
 
+# pacman (Arch / CachyOS / Manjaro / EndeavourOS)
+if command -v pacman &>/dev/null; then
+  pacman -Qqen 2>/dev/null | sort > manifests/pacman.txt
+  echo "  pacman (explicit native): $(wc -l < manifests/pacman.txt) packages"
+  pacman -Qqem 2>/dev/null | sort > manifests/aur.txt
+  echo "  aur/foreign (explicit):   $(wc -l < manifests/aur.txt) packages"
+fi
+
 # dpkg (Debian/Ubuntu)
 if command -v dpkg &>/dev/null; then
   dpkg --get-selections | awk '{print $1}' | sort > manifests/dpkg.txt
   echo "  dpkg: $(wc -l < manifests/dpkg.txt) packages"
+fi
+
+# brew (macOS / Linuxbrew)
+if command -v brew &>/dev/null; then
+  brew leaves 2>/dev/null | sort > manifests/brew.txt
+  echo "  brew (leaves): $(wc -l < manifests/brew.txt) packages"
 fi
 
 # flatpak
