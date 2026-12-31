@@ -6,7 +6,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/bin" "$tmp/home"
+mkdir -p "$tmp/bin" "$tmp/home" "$tmp/run"
 cat > "$tmp/bin/hostname" <<'EOF'
 #!/usr/bin/env bash
 echo minilap
@@ -15,6 +15,8 @@ chmod +x "$tmp/bin/hostname"
 export PATH="$tmp/bin:$PATH"
 export HOME="$tmp/home" GIT_CONFIG_GLOBAL="$tmp/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1
 export XDG_CONFIG_HOME="$tmp/home/.config" XDG_DATA_HOME="$tmp/home/.local/share" XDG_CACHE_HOME="$tmp/home/.cache"
+# Isolate flock lock dir so nested push-changes.sh cannot hit the real host lock.
+export XDG_RUNTIME_DIR="$tmp/run"
 export GIT_AUTHOR_NAME=Verify GIT_AUTHOR_EMAIL=verify@example.invalid GIT_COMMITTER_NAME=Verify GIT_COMMITTER_EMAIL=verify@example.invalid
 
 mkdir -p "$tmp/src"
