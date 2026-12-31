@@ -22,10 +22,16 @@ nohup.out
 **/*.pem
 **/credentials
 **/token*
-**/*secret*
-# Never ignore the repo's own secret scanner
+**/fish_variables
+**/gh/hosts.yml
+**/secrets.*
+**/*-secrets.*
+**/.secret
+**/secret.*
+# Never ignore the repo's own secret scanner/tests
 !policy/secret-scan.sh
-!policy/secret-scan.sh/**
+!policy/secret-scan.py
+!tests/test_secret_scan.sh
 
 # === Caches ===
 .zcompdump*

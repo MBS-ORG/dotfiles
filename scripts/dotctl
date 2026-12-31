@@ -14,13 +14,7 @@ shift || true
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
 
 cfg_get() {
-  local key="$1" default="${2:-}"
-  local v="$default"
-  if [[ -f "$HOST_FILE" ]]; then
-    v=$(awk -F': *' -v k="$key" '$1 ~ "^[[:space:]]*"k"$" {gsub(/["'"'"' ]/,"",$2); print $2; exit}' "$HOST_FILE" 2>/dev/null || true)
-    [[ -z "$v" ]] && v="$default"
-  fi
-  printf '%s' "$v"
+  python3 scripts/host-config.py --host "$HOSTNAME" "$1"
 }
 
 show_config() {
@@ -39,36 +33,25 @@ timers_apply() {
     echo "systemctl not available; cannot apply timers." >&2
     exit 1
   fi
-  local pull_enabled capture_enabled
-  pull_enabled="$(cfg_get enabled true)" # naive: first 'enabled' is pull in our template; prefer explicit keys below
-  # read specific timer blocks
-  pull_enabled=$(awk '
-    /^timers:/ {in_t=1; next}
-    in_t && /^  pull:/ {in_p=1; in_c=0; next}
-    in_t && /^  capture:/ {in_c=1; in_p=0; next}
-    in_t && /^[^ ]/ {in_t=0}
-    in_p && /enabled:/ {gsub(/.*: */,""); gsub(/["'"'"' ]/,""); print; exit}
-  ' "$HOST_FILE" 2>/dev/null || echo "true")
-  capture_enabled=$(awk '
-    /^timers:/ {in_t=1; next}
-    in_t && /^  pull:/ {in_p=1; in_c=0; next}
-    in_t && /^  capture:/ {in_c=1; in_p=0; next}
-    in_t && /^[^ ]/ {in_t=0}
-    in_c && /enabled:/ {gsub(/.*: */,""); gsub(/["'"'"' ]/,""); print; exit}
-  ' "$HOST_FILE" 2>/dev/null || echo "false")
-  [[ -z "$pull_enabled" ]] && pull_enabled="true"
-  [[ -z "$capture_enabled" ]] && capture_enabled="false"
+  local pull_enabled capture_enabled pull_schedule capture_schedule
+  pull_enabled="$(cfg_get pull.enabled)"
+  capture_enabled="$(cfg_get capture.enabled)"
+  pull_schedule="$(cfg_get pull.schedule)"
+  capture_schedule="$(cfg_get capture.schedule)"
 
+  if [[ "$pull_schedule" != "hourly" || "$capture_schedule" != "hourly" ]]; then
+    echo "WARN: custom timer schedules are not applied by systemd units (pull=$pull_schedule capture=$capture_schedule)." >&2
+  fi
   echo "Applying timers from ${HOST_FILE}: pull=${pull_enabled} capture=${capture_enabled}"
   if [[ "$pull_enabled" == "true" ]]; then
     systemctl --user enable --now dotfiles-pull.timer
   else
-    systemctl --user disable --now dotfiles-pull.timer || true
+    systemctl --user disable --now dotfiles-pull.timer
   fi
   if [[ "$capture_enabled" == "true" ]]; then
     systemctl --user enable --now dotfiles-capture.timer
   else
-    systemctl --user disable --now dotfiles-capture.timer || true
+    systemctl --user disable --now dotfiles-capture.timer
   fi
 }
 
@@ -77,24 +60,16 @@ timer_set() {
   if [[ "$name" != "pull" && "$name" != "capture" ]]; then
     echo "Usage: dotctl timers <start|stop> <pull|capture>" >&2; exit 1
   fi
-  if [[ "$state" != "true" && "$state" != "false" ]]; then
-    echo "internal: state must be true/false" >&2; exit 1
+  if ! have_cmd systemctl; then
+    echo "systemctl not available; cannot change timers." >&2; exit 1
   fi
-  if [[ ! -f "$HOST_FILE" ]]; then
-    echo "Missing $HOST_FILE" >&2; exit 1
+  # Runtime-only: never dirty tracked host.yaml on start/stop.
+  if [[ "$state" == "true" ]]; then
+    systemctl --user enable --now "dotfiles-${name}.timer"
+  else
+    systemctl --user disable --now "dotfiles-${name}.timer"
   fi
-  # update enabled: for the named timer block (simple in-place awk replacement)
-  local tmp
-  tmp=$(mktemp)
-  awk -v target="$name" -v val="$state" '
-    /^timers:/ {in_t=1}
-    in_t && $0 ~ "^  "target":" {in_target=1}
-    in_t && /^  [a-z]+:/ && $0 !~ "^  "target":" {in_target=0}
-    in_target && /^[[:space:]]+enabled:/ {sub(/enabled:.*/, "enabled: "val); in_target=0}
-    {print}
-  ' "$HOST_FILE" > "$tmp" && mv "$tmp" "$HOST_FILE"
-  echo "Set timers.${name}.enabled=${state} in ${HOST_FILE}"
-  timers_apply
+  echo "Timers.${name} runtime=${state}. Edit ${HOST_FILE} to persist across reinstalls."
 }
 
 case "$cmd" in
@@ -123,17 +98,17 @@ case "$cmd" in
     ;;
   drift)
     echo "=== dotctl drift (read-only) ==="
-    if git diff --quiet && git diff --cached --quiet; then
+    changed="$( { git diff --name-only; git diff --cached --name-only; git ls-files --others --exclude-standard; } | sort -u )"
+    if [[ -z "$changed" ]]; then
       echo "No local drift detected in repo working tree."
     else
       echo "Local changes detected (not committed):"
-      git diff --name-only
-      git diff --cached --name-only
+      printf '%s\n' "$changed"
     fi
     ;;
   apply)
     echo "NOTE: apply runs stow (symlinks). It does NOT auto-run unless you asked."
-    ./scripts/stow.sh "$@"
+    ./scripts/stow.sh --yes "$@"
     ;;
   sync)
     ./scripts/pull-updates.sh "$@"
@@ -148,11 +123,11 @@ case "$cmd" in
     echo "=== dotctl status ==="
     echo "Host: ${HOSTNAME}"
     echo "Branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
-    echo "Follow: $(cfg_get follow main)"
+    echo "Follow: $(cfg_get follow)"
     echo "Hooks wired: $(git config core.hooksPath 2>/dev/null || echo 'NOT SET')"
-    echo "Timers.pull.enabled: $(awk '/^  pull:/{p=1} p&&/enabled:/{gsub(/.*: */,"");gsub(/ /,"");print; exit}' "$HOST_FILE" 2>/dev/null || echo true)"
-    echo "Timers.capture.enabled: $(awk '/^  capture:/{p=1} p&&/enabled:/{gsub(/.*: */,"");gsub(/ /,"");print; exit}' "$HOST_FILE" 2>/dev/null || echo false)"
-    echo "Sync.auto_stow: $(cfg_get auto_stow false)"
+    echo "Timers.pull.enabled: $(cfg_get pull.enabled)"
+    echo "Timers.capture.enabled: $(cfg_get capture.enabled)"
+    echo "Sync.auto_stow: $(cfg_get auto_stow)"
     echo "Host config: ${HOST_FILE}$([ -f "$HOST_FILE" ] && echo " (present)" || echo " (missing)")"
     echo "Packages: $(find packages -mindepth 1 -maxdepth 1 -type d ! -name "manifests" | wc -l | tr -d ' ')"
     ;;
@@ -166,8 +141,8 @@ case "$cmd" in
       start) timer_set "${1:-}" true ;;
       stop)  timer_set "${1:-}" false ;;
       status)
-        echo "pull.enabled=$(awk '/^  pull:/{p=1} p&&/enabled:/{gsub(/.*: */,"");gsub(/ /,"");print; exit}' "$HOST_FILE" 2>/dev/null || echo true)"
-        echo "capture.enabled=$(awk '/^  capture:/{p=1} p&&/enabled:/{gsub(/.*: */,"");gsub(/ /,"");print; exit}' "$HOST_FILE" 2>/dev/null || echo false)"
+        echo "pull.enabled=$(cfg_get pull.enabled)"
+        echo "capture.enabled=$(cfg_get capture.enabled)"
         if have_cmd systemctl; then
           if systemctl --user is-enabled dotfiles-pull.timer >/dev/null 2>&1; then echo "pull.timer=enabled"; else echo "pull.timer=not-enabled"; fi
           if systemctl --user is-enabled dotfiles-capture.timer >/dev/null 2>&1; then echo "capture.timer=enabled"; else echo "capture.timer=not-enabled"; fi

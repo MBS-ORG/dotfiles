@@ -1,116 +1,82 @@
 #!/usr/bin/env bash
-# push-changes.sh — policy-gated capture: allow-list + secret-scan, then push.
-# Never blanket-stage. Stage only explicit allow-listed paths.
-# (no "git add ." / no "git add -A" / no unscoped "git add -u")
+# push-changes.sh — policy-gated capture with isolated temporary index.
+# Policy comes only from committed HEAD; the real index is never touched.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 HOSTNAME="$(hostname -s | tr '[:upper:]' '[:lower:]')"
 MACHINE_BRANCH="machine/${HOSTNAME}"
-HOST_FILE="hosts/${HOSTNAME}/host.yaml"
 
-read_cfg() {
-  local key="$1" default="$2"
-  local v="$default"
-  if [[ -f "$HOST_FILE" ]]; then
-    v=$(awk -F': *' -v k="$key" '$1 ~ "^[[:space:]]*"k"$" {gsub(/["'"'"' ]/,"",$2); print $2; exit}' "$HOST_FILE" 2>/dev/null || true)
-    [[ -z "$v" ]] && v="$default"
-  fi
-  echo "$v"
-}
-
-PUSH_ON_CAPTURE="$(read_cfg push_on_capture true)"
-REQUIRE_SECRET_SCAN="$(read_cfg require_secret_scan true)"
-ALLOWLIST_ONLY="$(read_cfg allowlisted_paths_only true)"
-
-# Ensure we're on the machine branch
-current_branch="$(git rev-parse --abbrev-ref HEAD)"
-if [[ "$current_branch" != "$MACHINE_BRANCH" ]]; then
-  echo "Not on machine branch ($current_branch != $MACHINE_BRANCH) — skipping capture"
-  exit 0
-fi
-
-# Nothing to commit?
-if git diff --quiet && git diff --cached --quiet; then
-  echo "Nothing to commit"
-  exit 0
-fi
-
-ALLOWED_FILE="$(pwd)/policy/allowed-paths.txt"
-SECRET_SCAN="$(pwd)/policy/secret-scan.sh"
-
-if [[ ! -f "$ALLOWED_FILE" ]]; then
-  echo "ERROR: policy/allowed-paths.txt missing" >&2
-  exit 1
-fi
-
-if [[ "$REQUIRE_SECRET_SCAN" == "true" && ! -x "$SECRET_SCAN" ]]; then
-  echo "ERROR: policy/secret-scan.sh missing or not executable" >&2
-  exit 1
-fi
-
-# Get all changed files (unstaged + staged) — explicit list, never blanket add
-mapfile -t CHANGED < <( { git diff --name-only; git diff --cached --name-only; } | sort -u )
-
-if [[ ${#CHANGED[@]} -eq 0 ]]; then
-  echo "Nothing to commit"
-  exit 0
-fi
-
-# Build allow patterns (skip comments/empty)
-ALLOW_PATTERNS=()
-while IFS= read -r line; do
-  [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
-  ALLOW_PATTERNS+=("$line")
-done < "$ALLOWED_FILE"
-
-is_allowed() {
-  local f="$1"
-  for pat in "${ALLOW_PATTERNS[@]}"; do
-    # shellcheck disable=SC2053  # intentional glob match against allow-list patterns
-    if [[ "$f" == $pat ]]; then
-      return 0
-    fi
-    # support directory prefix patterns like packages/* -> packages/...
-    if [[ "$pat" == */\* && "$f" == ${pat%/\*}/* ]]; then
-      return 0
-    fi
-  done
-  return 1
-}
-
-# Stage only allowed paths
-for f in "${CHANGED[@]}"; do
-  [[ -z "$f" ]] && continue
-  if [[ "$ALLOWLIST_ONLY" == "true" ]]; then
-    if is_allowed "$f"; then
-      git add -- "$f"
-    else
-      echo "SKIPPING non-allowed path: $f" >&2
-    fi
-  else
-    # Even when allowlist is off (not recommended), never add ignored secrets by default.
-    git add -- "$f"
-  fi
-done
-
-# If nothing staged, exit
-if git diff --cached --quiet; then
-  echo "No allowed changes to commit"
-  exit 0
-fi
-
-# Run secret scan on staged diff
-if [[ "$REQUIRE_SECRET_SCAN" == "true" ]]; then
-  if ! "$SECRET_SCAN"; then
-    echo "ERROR: Secret scan failed - aborting commit" >&2
-    git reset HEAD >/dev/null 2>&1 || true
+# Lock: prevent overlap with pull (C4e).
+LOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}/dotfiles-sync-${HOSTNAME}.lock"
+if command -v flock >/dev/null 2>&1; then
+  mkdir -p "$LOCK_DIR"
+  exec 9>"$LOCK_DIR/lock"
+  if ! flock -n 9; then
+    echo "ERROR: another dotfiles sync/capture is running (lock: $LOCK_DIR/lock)." >&2
     exit 1
   fi
 fi
 
+POLICY_HELPER="$(pwd)/scripts/capture-policy.py"
+SECRET_SCAN="$(pwd)/policy/secret-scan.sh"
+VALIDATE="$(pwd)/scripts/validate.sh"
+
+if [[ ! -x "$POLICY_HELPER" || ! -x "$SECRET_SCAN" ]]; then
+  echo "ERROR: capture policy helper or secret scanner missing" >&2
+  exit 1
+fi
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+TINDEX="$tmp/index"
+
+# Compute allowed paths + policy flags from committed HEAD only.
+policy_rc=0
+python3 "$POLICY_HELPER" "$HOSTNAME" >"$tmp/allowed" 2>"$tmp/policy.out" || policy_rc=$?
+cat "$tmp/policy.out" >&2
+if [[ $policy_rc -eq 2 ]]; then
+  exit 0
+elif [[ $policy_rc -ne 0 ]]; then
+  echo "ERROR: capture policy failed" >&2
+  exit 1
+fi
+mapfile -d '' -t ALLOWED < "$tmp/allowed"
+PUSH_ON_CAPTURE="$(sed -n 's/^PUSH_ON_CAPTURE=//p' "$tmp/policy.out" | tail -1)"
+PUSH_ON_CAPTURE="${PUSH_ON_CAPTURE:-true}"
+
+if [[ ${#ALLOWED[@]} -eq 0 ]]; then
+  echo "Nothing to commit"
+  exit 0
+fi
+
+# Isolated index seeded from HEAD — never touches the user's real index.
+GIT_INDEX_FILE="$TINDEX" git read-tree HEAD
+GIT_INDEX_FILE="$TINDEX" git add -A -- "${ALLOWED[@]}"
+
+if GIT_INDEX_FILE="$TINDEX" git diff --cached --quiet HEAD; then
+  echo "No allowed changes to commit"
+  exit 0
+fi
+
+# Secret scan over added lines in the temporary index (always on, fail-closed).
+if ! GIT_INDEX_FILE="$TINDEX" "$SECRET_SCAN"; then
+  echo "ERROR: Secret scan failed - aborting commit (your index is untouched)" >&2
+  exit 1
+fi
+
+# Honest validation before committing.
+if ! "$VALIDATE" --quick; then
+  echo "ERROR: validation failed - aborting capture" >&2
+  exit 1
+fi
+
 TIMESTAMP="$(date '+%Y-%m-%d %H:%M')"
-git commit -m "auto(${HOSTNAME}): sync ${TIMESTAMP}"
+TREE="$(GIT_INDEX_FILE="$TINDEX" git write-tree)"
+PARENT="$(git rev-parse HEAD)"
+NEW="$(git commit-tree "$TREE" -p "$PARENT" -m "auto(${HOSTNAME}): sync ${TIMESTAMP}")"
+# Compare-and-swap prevents racing with a concurrent branch move.
+git update-ref -m "capture: ${TIMESTAMP}" "refs/heads/${MACHINE_BRANCH}" "$NEW" "$PARENT"
 
 if [[ "$PUSH_ON_CAPTURE" == "true" ]]; then
   git push origin "${MACHINE_BRANCH}"
