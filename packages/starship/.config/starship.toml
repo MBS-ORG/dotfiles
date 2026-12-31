@@ -16,6 +16,13 @@ repo_root_format = "[$repo_root]($repo_root_style)[$path]($style)[$read_only]($r
 format = "[$branch]($style) "
 style = "italic cyan"
 
+[cmd_duration]
+subsecond_enabled = true
+min_time = 2000
+[character]
+success_symbol = "[❯](green)"
+error_symbol = "[❯](red)"
+
 [git_status]
 format     = '[$all_status]($style)'
 style      = "cyan"
