@@ -13,6 +13,7 @@ DESKTOP=false
 HEADLESS=false
 INSTALL_MANIFESTS=false
 ENABLE_TIMERS=false
+APPLY_STOW=false
 REPO_URL="https://github.com/MBS-ORG/dotfiles.git"
 REPO_DIR="${HOME}/.config/dotfiles"
 
@@ -31,6 +32,7 @@ Options:
   --headless           Server/SSH-only setup (minimal deps)
   --install-manifests  Install packages from manifests/<platform> (opt-in; base deps only by default)
   --enable-timers      Install systemd user timer units (does NOT enable by default)
+  --apply-stow         Explicitly stow packages into $HOME (OFF by default; protects live config)
 USAGE
         exit 0
         ;;
@@ -39,6 +41,7 @@ USAGE
       --headless) HEADLESS=true ;; # explicit minimal mode (default behavior)
       --install-manifests) INSTALL_MANIFESTS=true ;;
       --enable-timers) ENABLE_TIMERS=true ;;
+      --apply-stow) APPLY_STOW=true ;;
       *) error "Unknown option: $1"; exit 1 ;;
     esac
     shift
@@ -75,10 +78,10 @@ AUR_HELPER=""
 detect_os() {
   case "$(uname -s)" in
     Linux)
-      if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
+      if [[ -n "${WSL_DISTRO_NAME:-}" ]] || grep -qi microsoft /proc/version 2>/dev/null; then
         echo "wsl"
-      elif grep -qi microsoft /proc/version 2>/dev/null; then
-        echo "wsl"
+      elif [[ -d "${HOME}/.config/omarchy" ]] || command -v omarchy >/dev/null 2>&1 || grep -qi '^ID=arch' /etc/os-release 2>/dev/null; then
+        echo "omarchy"
       else
         echo "linux"
       fi
@@ -214,6 +217,13 @@ ensure_deps() {
 
   info "Detected OS: ${OS} (distro=${DISTRO_ID:-unknown} like=${DISTRO_LIKE:-unknown} pkg_mgr=${PKG_MGR:-none} aur=${AUR_HELPER:-none} WSL_DISTRO_NAME=${WSL_DISTRO_NAME:-unset})"
 
+  if [[ "$OS" == "omarchy" ]]; then
+    # Never run pacman -Syu from bootstrap on Omarchy: whole-system upgrades
+    # are the user's decision and break running desktops mid-session.
+    info "Omarchy/Arch: skipping system package installs; install missing tools with 'omarchy install' or pacman -S --needed yourself."
+    return 0
+  fi
+
   if [[ -z "$PKG_MGR" ]]; then
     warn "No supported package manager found. Assuming required tools are installed."
     warn "Supported managers: pacman(+yay/paru), apt-get, dnf, zypper, brew."
@@ -329,8 +339,9 @@ install_manifests() {
 
 ensure_repo() {
   if [[ -d "${REPO_DIR}/.git" ]]; then
-    run git -C "${REPO_DIR}" fetch --all
-    run git -C "${REPO_DIR}" pull --ff-only || run git -C "${REPO_DIR}" pull || true
+    # Merge-only: never fall back to bare 'git pull' (which rebases under pull.rebase=true).
+    run git -C "${REPO_DIR}" fetch --all --prune
+    run git -C "${REPO_DIR}" pull --ff-only
   else
     run git clone "${REPO_URL}" "${REPO_DIR}"
   fi
@@ -345,18 +356,20 @@ ensure_host_manifest() {
 
   if [[ ! -f "$host_file" ]]; then
     run mkdir -p "$host_dir"
+    local template="${REPO_DIR}/hosts/_template/host.yaml"
     if ! $DRY_RUN; then
-      {
-        echo "id: ${host_id}"
-        echo "platform: linux"
-        if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then echo "environment: wsl"; else echo "environment: native"; fi
-        echo "profile:"
-        echo "  - base"
-        echo "modules: []"
-      } > "$host_file"
-      ok "Created host manifest: hosts/${host_id}/host.yaml"
+      if [[ ! -f "$template" ]]; then
+        error "Host template missing: ${template}" >&2
+        return 1
+      fi
+      local env="native"
+      [[ -n "${WSL_DISTRO_NAME:-}" ]] && env="wsl"
+      sed -e "s/^id: HOSTNAME/id: ${host_id}/" \
+          -e "s/^environment: native .*/environment: ${env}/" \
+          "$template" > "$host_file"
+      ok "Created host manifest from template: hosts/${host_id}/host.yaml"
     else
-      info "[DRY-RUN] would create hosts/${host_id}/host.yaml"
+      info "[DRY-RUN] would create hosts/${host_id}/host.yaml from template"
     fi
   else
     info "Host manifest exists: hosts/${host_id}/host.yaml"
@@ -375,31 +388,42 @@ ensure_git_hooks() {
 }
 
 switch_to_machine_branch() {
-  local hostname branch
+  local hostname branch follow
   hostname="$(hostname -s | tr '[:upper:]' '[:lower:]')"
   branch="machine/${hostname}"
+  # Read follow from the checked-out script's repo root (works in --dry-run too,
+  # when REPO_DIR has not been cloned yet).
+  local script_root
+  script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  follow="$(python3 "${script_root}/scripts/host-config.py" --host "${hostname}" follow)"
 
   if ! $DRY_RUN && [[ -d "${REPO_DIR}/.git" ]]; then
     if git -C "${REPO_DIR}" show-ref --verify "refs/remotes/origin/${branch}" &>/dev/null; then
       info "Switching to ${branch}"
-      git -C "${REPO_DIR}" checkout "${branch}" || true
-      git -C "${REPO_DIR}" pull --ff-only origin "${branch}" || true
-    elif git -C "${REPO_DIR}" show-ref --verify "refs/remotes/origin/staging" &>/dev/null; then
-      info "No machine branch found — creating ${branch} from staging"
-      git -C "${REPO_DIR}" checkout -b "${branch}" "origin/staging" || true
-      git -C "${REPO_DIR}" push -u origin "${branch}" || true
+      git -C "${REPO_DIR}" checkout "${branch}"
+      git -C "${REPO_DIR}" pull --ff-only origin "${branch}"
+    elif git -C "${REPO_DIR}" show-ref --verify "refs/remotes/origin/${follow}" &>/dev/null; then
+      info "No machine branch found — creating ${branch} from origin/${follow}"
+      git -C "${REPO_DIR}" checkout -b "${branch}" "origin/${follow}"
+      git -C "${REPO_DIR}" push -u origin "${branch}"
     else
-      info "No machine or staging branch — staying on default branch"
+      error "Neither origin/${branch} nor origin/${follow} exists" >&2
+      return 1
     fi
   else
-    info "[DRY-RUN] would switch/create machine branch ${branch}"
+    info "[DRY-RUN] would switch/create machine branch ${branch} (follow=${follow})"
   fi
 }
 
 run_stow() {
+  # Safety: never auto-stow into $HOME by default (protect_live_config).
+  if ! $APPLY_STOW; then
+    info "Skipping stow (default). Use --apply-stow to apply symlinks explicitly."
+    return 0
+  fi
   local script="${REPO_DIR}/scripts/stow.sh"
   if [[ -x "$script" ]]; then
-    run "$script"
+    run "$script" --yes
   else
     warn "stow.sh not found — running stow manually"
     for pkg in "${REPO_DIR}"/packages/*/; do
@@ -464,7 +488,12 @@ verify() {
   if ! check_tool tmux;     then warn "  tmux:    MISSING"; ((errors++)) || true; fi
   if ! check_tool rg;       then warn "  ripgrep: MISSING"; ((errors++)) || true; fi
   if ! check_tool curl;     then warn "  curl:    MISSING"; ((errors++)) || true; fi
-  if [[ $errors -eq 0 ]]; then ok "All checks passed!"; else warn "${errors} tool(s) missing"; fi
+  if [[ $errors -eq 0 ]]; then
+    ok "All checks passed!"
+    return 0
+  fi
+  error "${errors} required tool(s) missing — bootstrap incomplete"
+  return 1
 }
 
 check_tool() {
@@ -502,7 +531,7 @@ main() {
   else
     info "Timers not installed (use --enable-timers to install units; they remain disabled by default)"
   fi
-  verify
+  ensure_step "verify required tools" verify
 
   echo "═══════════════════════════════════════════════════════════════"
   ok "Bootstrap complete!"

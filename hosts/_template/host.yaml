@@ -12,6 +12,14 @@ profile:
   - base
 modules: []
 
+# Optional explicit stow package list (default: all non-host-scoped packages).
+# packages:
+#   - git
+#   - starship
+#   - zsh
+# Capture policy (allowlist + secret scan) is ALWAYS read from committed HEAD
+# in policy/allowed-paths.txt; working-tree edits cannot disable it.
+
 timers:
   pull:
     enabled: true        # auto fetch+merge from origin/<follow> into machine/<id>

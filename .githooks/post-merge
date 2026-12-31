@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== post-merge: re-stowing packages ==="
-script="$(git rev-parse --show-toplevel)/scripts/stow.sh"
-if [[ -x "$script" ]]; then
-  "$script"
-else
-  echo "  WARN: stow.sh not found or not executable"
-fi
+# Safety: post-merge NEVER auto-stows into $HOME. Live config is applied only
+# when the user explicitly runs `dotctl apply` / `scripts/stow.sh --yes`.
+# (Historical behavior stowed on merge, which defeated auto_stow:false and
+# modified $HOME during timer-driven pulls.)
+echo "=== post-merge: no-op (auto-stow disabled; run 'dotctl apply' to apply explicitly) ==="
+exit 0
