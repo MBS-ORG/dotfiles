@@ -2,6 +2,10 @@
 # validate.sh — cross-branch repository health check
 # Validates shell syntax, package integrity, stowability, config formats, and drift.
 set -euo pipefail
+# Guard against recursive test runs: hermetic tests invoke validate.sh.
+NESTED_VALIDATE=false
+[[ -n "${DOTFILES_VALIDATE_ACTIVE:-}" ]] && NESTED_VALIDATE=true
+export DOTFILES_VALIDATE_ACTIVE=1
 
 # ── Config ──────────────────────────────────────────────────────────────
 VERBOSE=false
@@ -74,6 +78,20 @@ done
 cd "$(dirname "$0")/.."
 REPO_ROOT="$(pwd)"
 
+# All executable shell scripts in the repo (including extensionless ones like
+# scripts/dotctl and install.sh), plus shell hooks and tests.
+shell_script_files() {
+  {
+    find scripts policy tests .githooks -type f 2>/dev/null
+    [[ -f install.sh ]] && echo "install.sh"
+  } | sort -u | while IFS= read -r f; do
+    # Only bash-family scripts (skip .md, .json, .yaml, etc. if any)
+    if head -1 "$f" 2>/dev/null | grep -qE '^#!.*(bash|sh)( |$)'; then
+      echo "$f"
+    fi
+  done
+}
+
 ci_install() {
   $CI_MODE || return 0
   local pkg=$1
@@ -130,7 +148,7 @@ if command -v bash &>/dev/null; then
       FAIL "bash syntax error: $rel"
       ((syntax_errors++)) || true
     fi
-  done < <(find packages/bash -name '.bashrc' -o -name '.profile' 2>/dev/null; find scripts/ -name '*.sh')
+  done < <(find packages/bash -name '.bashrc' -o -name '.profile' 2>/dev/null; shell_script_files)
   [[ $syntax_errors -eq 0 ]] && PASS "bash syntax: all files valid"
 else
   SKIP "bash not installed"
@@ -153,7 +171,7 @@ elif command -v shellcheck &>/dev/null; then
       FAIL "shellcheck: $rel"
       ((sc_errors++)) || true
     fi
-  done < <(find scripts/ -name '*.sh'; find .githooks -type f)
+  done < <(shell_script_files)
   [[ $sc_errors -eq 0 ]] && PASS "ShellCheck: all scripts pass"
 else
   SKIP "shellcheck not installed"
@@ -264,6 +282,8 @@ if git -C "$REPO_ROOT" rev-parse --git-dir &>/dev/null; then
   hooks_path=$(git -C "$REPO_ROOT" config core.hooksPath 2>/dev/null || echo "")
   if [[ "$hooks_path" == ".githooks" || "$hooks_path" == "$REPO_ROOT/.githooks" ]]; then
     PASS "core.hooksPath is set: $hooks_path"
+  elif $QUICK; then
+    WARN "Git hooks not wired: core.hooksPath is '$hooks_path' (expected .githooks)"
   else
     FAIL "Git hooks not wired: core.hooksPath is '$hooks_path' (expected .githooks)"
   fi
@@ -279,106 +299,46 @@ HEADER "7. Dockerfile"
 if $QUICK; then
   SKIP "Dockerfile check (--quick mode)"
 elif [[ -f Dockerfile ]]; then
-  if command -v docker &>/dev/null && docker info &>/dev/null; then
+  if ! head -1 Dockerfile | grep -q '^FROM'; then
+    FAIL "Dockerfile: invalid format (missing FROM)"
+  elif command -v docker &>/dev/null && docker info &>/dev/null; then
     if docker build -t dotfiles-validate-test --quiet . &>/dev/null; then
       PASS "Dockerfile: build succeeds"
     else
-      if head -1 Dockerfile | grep -q '^FROM'; then
-        WARN "Dockerfile: docker build failed in this environment (image pull/network?). Basic syntax OK"
-      else
-        FAIL "Dockerfile: invalid format"
-      fi
+      FAIL "Dockerfile: docker build failed"
     fi
   else
-    if head -1 Dockerfile | grep -q '^FROM'; then
-      PASS "Dockerfile: syntax looks valid"
-    else
-      FAIL "Dockerfile: invalid format"
-    fi
-    WARN "docker daemon unavailable — using basic syntax check only"
+    WARN "docker daemon unavailable — Dockerfile build not verified"
   fi
 else
   SKIP "No Dockerfile in repo root"
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-# 8. Config File Parsing (JSON / TOML / YAML)
+# 8. Config File Parsing (JSON / JSONC / TOML / YAML)
 # ═══════════════════════════════════════════════════════════════════════
 HEADER "8. Config File Format Validation"
 
 if $QUICK; then
   SKIP "Config format validation (--quick mode)"
-else
+elif command -v python3 &>/dev/null; then
   config_errors=0
-
-  # JSON
-  if command -v python3 &>/dev/null; then
-    while IFS= read -r f; do
-      rel="${f#"$REPO_ROOT"/}"
-      if python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f" 2>/dev/null; then
-        $VERBOSE && PASS "json: $rel"
-      else
-        FAIL "Invalid JSON: $rel"
-        ((config_errors++)) || true
-      fi
-    done < <(find packages/ -name '*.json' 2>/dev/null)
-  else
-    WARN "python3 not available — skipping JSON validation"
-  fi
-
-  # JSONC — strip // comments before parsing (protect URLs like https://)
-  if command -v python3 &>/dev/null; then
-    while IFS= read -r f; do
-      rel="${f#"$REPO_ROOT"/}"
-      if python3 -c "
-import json, re, sys
-with open(sys.argv[1]) as fh:
-    raw = fh.read()
-# Remove full-line comments and trailing // comments, but keep ://
-stripped = re.sub(r'(?<!:)//.*', '', raw)
-try:
-    json.loads(stripped)
-except json.JSONDecodeError:
-    sys.exit(1)
-" "$f" 2>/dev/null; then
-        $VERBOSE && PASS "jsonc: $rel"
-      else
-        FAIL "Invalid JSONC: $rel"
-        ((config_errors++)) || true
-      fi
-    done < <(find packages/ -name '*.jsonc' 2>/dev/null)
-  fi
-
-  # TOML (Python 3.11+ has tomllib)
-  if command -v python3 &>/dev/null; then
-    while IFS= read -r f; do
-      rel="${f#"$REPO_ROOT"/}"
-      python3 -c "
-import sys
-try:
-    import tomllib
-except ImportError:
-    # fallback for <3.11
-    try:
-        import tomli as tomllib
-    except ImportError:
-        sys.exit(2)
-with open(sys.argv[1], 'rb') as fh:
-    tomllib.load(fh)
-" "$f" 2>/dev/null
-      rc=$?
-      if [[ $rc -eq 0 ]]; then
-        $VERBOSE && PASS "toml: $rel"
-      elif [[ $rc -eq 2 ]]; then
-        break  # no TOML parser available at all
-      else
-        FAIL "Invalid TOML: $rel"
-        ((config_errors++)) || true
-      fi
-    done < <(find packages/ -name '*.toml' 2>/dev/null)
-  fi
-
+  while IFS= read -r f; do
+    rel="${f#"$REPO_ROOT"/}"
+    kind=$(case "$f" in *.json) echo JSON;; *.jsonc) echo JSONC;; *.toml) echo TOML;; *.yaml|*.yml) echo YAML;; esac)
+    if python3 scripts/check-config-formats.py --file "$f" 2>/dev/null; then
+      $VERBOSE && PASS "${kind,,}: $rel"
+    else
+      FAIL "Invalid ${kind}: $rel"
+      ((config_errors++)) || true
+    fi
+  done < <({
+    find packages/ -type f \( -name '*.json' -o -name '*.jsonc' -o -name '*.toml' \) 2>/dev/null
+    find hosts .github/workflows -type f \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null
+  } | sort -u)
   [[ $config_errors -eq 0 ]] && PASS "All config files parse correctly"
+else
+  FAIL "python3 required for config format validation"
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -417,15 +377,12 @@ if $CI_MODE; then
 else
   upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
   if [[ -n "$upstream" ]]; then
-    if git fetch --quiet 2>/dev/null; then
-      behind=$(git rev-list --count "HEAD..@{u}" 2>/dev/null || echo "0")
-      if [[ "$behind" -gt 0 ]]; then
-        WARN "Branch is BEHIND remote by $behind commit(s)"
-      else
-        PASS "Branch is synced with remote ($upstream)"
-      fi
+    # Local comparison only: never touch the network from validate/pre-commit.
+    behind=$(git rev-list --count "HEAD..@{u}" 2>/dev/null || echo "0")
+    if [[ "$behind" -gt 0 ]]; then
+      WARN "Branch is BEHIND local remote-tracking ref by $behind commit(s) (run 'git fetch' to refresh)"
     else
-      WARN "Could not fetch from remote"
+      PASS "Branch is synced with local remote-tracking ref ($upstream)"
     fi
   else
     SKIP "No upstream tracking branch"
@@ -563,7 +520,11 @@ fi
 # 16. Repo Tests
 # ═══════════════════════════════════════════════════════════════════════
 HEADER "16. Repo Tests"
-if compgen -G "tests/test_*.sh" >/dev/null; then
+if $QUICK; then
+  SKIP "Repo tests (--quick mode)"
+elif $NESTED_VALIDATE; then
+  SKIP "Repo tests (nested validate invocation)"
+elif compgen -G "tests/test_*.sh" >/dev/null; then
   test_fail=0
   for t in tests/test_*.sh; do
     if out="$("$t" 2>&1)"; then
@@ -602,4 +563,5 @@ else
 fi
 
 GRP_END
-exit "$ERRORS"
+# Cap at 255: POSIX exit codes are mod 256, so 256 errors would look like PASS.
+exit $((ERRORS > 255 ? 255 : ERRORS))

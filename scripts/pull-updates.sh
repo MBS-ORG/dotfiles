@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# pull-updates.sh — fetch and merge upstream into machine branch (idempotent)
-# Default: follow main (D1). Respects hosts/<host>/host.yaml.
-# NEVER rebases pushed machine branches. NEVER stows by default (protect_live_config).
+# pull-updates.sh — fetch and merge upstream follow branch into machine branch.
+# Safe by default: NO stow, NO branch-hopping to follow branch, NO rebase.
+# Merge target is origin/<follow> (not local follow). Conflicts abort cleanly.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 HOSTNAME="$(hostname -s | tr '[:upper:]' '[:lower:]')"
 MACHINE_BRANCH="machine/${HOSTNAME}"
-HOST_FILE="hosts/${HOSTNAME}/host.yaml"
 
 DO_STOW=false
 DO_VALIDATE=true
@@ -31,19 +30,8 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-read_follow() {
-  local follow="main"
-  if [[ -f "$HOST_FILE" ]]; then
-    local v
-    v=$(awk -F': *' '/^follow:/{gsub(/["'"'"' ]/,"",$2); print $2; exit}' "$HOST_FILE" 2>/dev/null || true)
-    if [[ "$v" == "main" || "$v" == "staging" ]]; then
-      follow="$v"
-    fi
-  fi
-  echo "$follow"
-}
-
-FOLLOW="$(read_follow)"
+# Real YAML parsing; fails closed on malformed host.yaml (H3/C4.3).
+FOLLOW="$(python3 scripts/host-config.py --host "$HOSTNAME" follow)"
 
 echo "=== Pull updates ==="
 echo "Host: ${HOSTNAME}"
@@ -51,75 +39,66 @@ echo "Machine branch: ${MACHINE_BRANCH}"
 echo "Follow: ${FOLLOW}"
 echo "Auto-stow: ${DO_STOW}"
 
-# Guard: never run checkout/merge over a dirty tracked tree (would fail or risk live drift).
+# Lock: prevent overlap with capture/other pulls (C4e).
+LOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}/dotfiles-sync-${HOSTNAME}.lock"
+if command -v flock >/dev/null 2>&1; then
+  mkdir -p "$LOCK_DIR"
+  exec 9>"$LOCK_DIR/lock"
+  if ! flock -n 9; then
+    echo "ERROR: another dotfiles sync/capture is running (lock: $LOCK_DIR/lock)." >&2
+    exit 1
+  fi
+fi
+
+# Guard: never operate over a dirty tracked tree or in-progress git operation.
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   echo "ERROR: tracked working tree has uncommitted changes; aborting pull (no force checkout)." >&2
   echo "  Review with './scripts/dotctl drift', then commit via './scripts/dotctl capture'" >&2
   echo "  (on ${MACHINE_BRANCH}, allow-list + secret scan) or resolve manually." >&2
   exit 1
 fi
-if [[ -d "$(git rev-parse --git-path rebase-merge)" || -d "$(git rev-parse --git-path rebase-apply)" ]]; then
-  echo "ERROR: rebase in progress; finish or abort it before pulling (merge-only policy)." >&2
+for p in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  if [[ -e "$(git rev-parse --git-path "$p")" ]]; then
+    echo "ERROR: git operation in progress ($p). Finish or abort it before pulling." >&2
+    exit 1
+  fi
+done
+
+current_branch="$(git rev-parse --abbrev-ref HEAD)"
+if [[ "$current_branch" != "$MACHINE_BRANCH" ]]; then
+  echo "ERROR: refusing to run on '$current_branch' (expected '$MACHINE_BRANCH')." >&2
+  echo "  Switch to the machine branch first; this script never changes branches." >&2
   exit 1
 fi
 
 echo "1. Fetching all remotes..."
 git fetch --all --prune
 
-echo "2. Ensuring follow branch '${FOLLOW}' is available locally..."
-if git show-ref --verify --quiet "refs/remotes/origin/${FOLLOW}"; then
-  if git show-ref --verify --quiet "refs/heads/${FOLLOW}"; then
-    git checkout "${FOLLOW}"
-    git merge --ff-only "origin/${FOLLOW}" 2>/dev/null || git merge --no-edit "origin/${FOLLOW}" || true
-  else
-    git checkout -b "${FOLLOW}" "origin/${FOLLOW}"
-  fi
-elif git show-ref --verify --quiet "refs/heads/${FOLLOW}"; then
-  git checkout "${FOLLOW}"
-else
-  # bootstrap case: follow branch doesn't exist remotely yet; fall back to main
-  echo "WARN: origin/${FOLLOW} not found; falling back to main"
-  FOLLOW="main"
-  if git show-ref --verify --quiet "refs/remotes/origin/main"; then
-    git checkout -B main origin/main 2>/dev/null || git checkout main || true
-  elif git show-ref --verify --quiet "refs/heads/main"; then
-    git checkout main
-  else
-    echo "No main/staging found — staying on current branch"
-  fi
+if ! git show-ref --verify --quiet "refs/remotes/origin/${FOLLOW}"; then
+  echo "ERROR: origin/${FOLLOW} not found; refusing to guess." >&2
+  exit 1
 fi
 
-echo "3. Ensuring machine branch exists and merging '${FOLLOW}' into it (merge, never rebase)..."
-if git show-ref --verify --quiet "refs/heads/${MACHINE_BRANCH}"; then
-  git checkout "${MACHINE_BRANCH}"
-  git merge --no-edit "${FOLLOW}" || {
-    echo "WARN: merge had conflicts; resolve manually. No auto-stow/validate will run." >&2
-    exit 1
-  }
-elif git show-ref --verify --quiet "refs/remotes/origin/${MACHINE_BRANCH}"; then
-  git checkout -b "${MACHINE_BRANCH}" "origin/${MACHINE_BRANCH}"
-  git merge --no-edit "${FOLLOW}" || {
-    echo "WARN: merge had conflicts; resolve manually. No auto-stow/validate will run." >&2
-    exit 1
-  }
-else
-  git checkout -b "${MACHINE_BRANCH}" "${FOLLOW}"
-  git push -u origin "${MACHINE_BRANCH}" || true
+echo "2. Merging origin/${FOLLOW} into ${MACHINE_BRANCH} (merge, never rebase)..."
+if ! git merge --no-edit "origin/${FOLLOW}"; then
+  echo "ERROR: merge conflict while merging origin/${FOLLOW} into ${MACHINE_BRANCH}." >&2
+  echo "  Aborting merge to leave the repo clean (no auto-stow/validate ran)." >&2
+  git merge --abort || true
+  exit 1
 fi
 
-echo "4. Re-stowing packages..."
+echo "3. Re-stowing packages..."
 if $DO_STOW; then
-  ./scripts/stow.sh || true
+  ./scripts/stow.sh --yes
 else
-  echo "  (skipped — auto_stow is off; protects live config. Use --stow to apply.)"
+  echo "  (skipped — auto_stow is off; protects live config. Use --stow to apply explicitly.)"
 fi
 
-echo "5. Running validation..."
+echo "4. Running validation..."
 if $DO_VALIDATE; then
-  ./scripts/validate.sh || true
+  ./scripts/validate.sh
 else
   echo "  (skipped)"
 fi
 
 echo "=== Pull complete ==="
-exit 0
