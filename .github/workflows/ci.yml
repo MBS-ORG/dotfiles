@@ -14,15 +14,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends stow shellcheck zsh bash git ripgrep curl
+          sudo apt-get install -y --no-install-recommends stow shellcheck zsh bash git ripgrep curl python3-yaml
 
       - name: Run validation
         run: |
-          chmod +x scripts/*.sh .githooks/* 2>/dev/null || true
+          chmod +x scripts/*.sh .githooks/* install.sh
           git config core.hooksPath .githooks
           ./scripts/validate.sh --ci --strict

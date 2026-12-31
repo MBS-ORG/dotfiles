@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== pre-commit: validate.sh ==="
-
 root="$(git rev-parse --show-toplevel)"
 script="${root}/scripts/validate.sh"
 
 if [[ -x "$script" ]]; then
-  # Non-strict: machine-local warnings (unstowed files, optional tools) must not
-  # block commits. CI runs validate.sh --ci --strict as the real gate.
   "$script" --quick
   echo "  pre-commit validation passed"
 else
   echo "  WARN: validate.sh not found, skipping"
+fi
+
+if [[ -x "${root}/policy/secret-scan.sh" ]]; then
+  "${root}/policy/secret-scan.sh"
+  echo "  pre-commit secret scan passed"
+else
+  echo "  ERROR: policy/secret-scan.sh missing" >&2
+  exit 1
 fi

@@ -1,26 +1,26 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "plugin": [
-    "oh-my-openagent",
-    "opencode-wakatime",
-    "opencode-supermemory",
-    "@tarquinen/opencode-dcp",
-    "@lyculs/opencode-firecrawl"
+    "oh-my-openagent@5.1.207",
+    "opencode-wakatime@1.4.0",
+    "opencode-supermemory@2.3.0",
+    "@tarquinen/opencode-dcp@3.2.2",
+    "@lyculs/opencode-firecrawl@1.0.0"
   ],
   "mcp": {
     "context7": {
       "type": "local",
-      "command": ["npx", "-y", "@upstash/context7-mcp"],
+      "command": ["npx", "-y", "@upstash/context7-mcp@4.9.22"],
       "enabled": true
     },
     "fetch": {
       "type": "local",
-      "command": ["npx", "-y", "mcp-fetch-server"],
+      "command": ["npx", "-y", "mcp-fetch-server@2.0.1"],
       "enabled": true
     },
     "github": {
-      "type": "local",
-      "command": ["npx", "-y", "@modelcontextprotocol/server-github"],
+      "type": "remote",
+      "url": "https://api.githubcopilot.com/mcp/",
       "enabled": true
     }
   }
