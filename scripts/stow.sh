@@ -49,7 +49,7 @@ stow_one() {
 HOST_SCOPED=" kde agent windows-terminal "
 
 if [[ $# -eq 0 ]]; then
-  HOSTNAME="$(hostname -s | tr '[:upper:]' '[:lower:]')"
+  HOSTNAME="${DOTFILES_HOST:-$(hostname -s | tr '[:upper:]' '[:lower:]')}"
   mapfile -t SELECTED < <(python3 scripts/host-config.py --host "$HOSTNAME" packages 2>/dev/null || true)
   if [[ ${#SELECTED[@]} -gt 0 ]]; then
     for name in "${SELECTED[@]}"; do stow_one "$name"; done

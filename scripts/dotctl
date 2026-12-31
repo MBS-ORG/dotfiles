@@ -5,7 +5,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-HOSTNAME="$(hostname -s | tr '[:upper:]' '[:lower:]')"
+HOSTNAME="${DOTFILES_HOST:-$(hostname -s | tr '[:upper:]' '[:lower:]')}"
 HOST_FILE="hosts/${HOSTNAME}/host.yaml"
 
 cmd="${1:-help}"

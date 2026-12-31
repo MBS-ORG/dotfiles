@@ -52,7 +52,7 @@ chmod +x "$TMP/work/scripts/"*.sh "$TMP/work/scripts/host-config.py"
 FAKE_HOME="$TMP/home"
 mkdir -p "$FAKE_HOME"
 # Run pull with HOME pointing to fake home; stow.sh must not create symlinks there
-(cd "$TMP/work" && HOME="$FAKE_HOME" XDG_RUNTIME_DIR="$TMP/run" bash ./scripts/pull-updates.sh --no-validate > "$TMP/pull.out" 2>&1) || {
+(cd "$TMP/work" && DOTFILES_HOST=minilap HOME="$FAKE_HOME" XDG_RUNTIME_DIR="$TMP/run" bash ./scripts/pull-updates.sh --no-validate > "$TMP/pull.out" 2>&1) || {
   echo "--- pull output ---"; cat "$TMP/pull.out"; fail "pull-updates.sh failed"
 }
 

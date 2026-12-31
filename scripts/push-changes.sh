@@ -4,7 +4,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-HOSTNAME="$(hostname -s | tr '[:upper:]' '[:lower:]')"
+HOSTNAME="${DOTFILES_HOST:-$(hostname -s | tr '[:upper:]' '[:lower:]')}"
 MACHINE_BRANCH="machine/${HOSTNAME}"
 
 # Lock: prevent overlap with pull (C4e).
