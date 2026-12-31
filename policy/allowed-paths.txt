@@ -1,5 +1,6 @@
-# Files allowed to be auto-committed by push-changes.sh
-# Patterns are matched against git paths
+# Baseline allow-list for auto-capture by push-changes.sh.
+# Read ONLY from committed HEAD:policy/allowed-paths.txt (working-tree edits ignored).
+# Paths are matched against git paths. Host-scoped paths (hosts/<host>/*) are
+# always allowed for that host; tracked tooling/policy/hooks are never captured.
 packages/*
 manifests/*
-hosts/*

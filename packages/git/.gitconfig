@@ -10,13 +10,11 @@
     co = checkout
     cb = checkout -b
     p = push
-    pl = pull --rebase
+    pl = pull --ff-only
     amend = commit --amend
     undo = reset HEAD~1 --mixed
-[core]
-    pager = delta
-[interactive]
-    diffFilter = delta --color-only
+# Optional: enable delta manually with `git config --global core.pager delta`
+# once `delta` is installed; do not hard-fail git for hosts without it.
 [delta]
     navigate = true
     light = false
@@ -24,7 +22,8 @@
 [merge]
     conflictstyle = zdiff3
 [pull]
-    rebase = true
+    rebase = false
+    ff = only
 [push]
     autoSetupRemote = true
 [init]
