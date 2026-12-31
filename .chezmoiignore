@@ -1,0 +1,26 @@
+# Secrets and credentials — never managed by chezmoi
+**/gh/hosts.yml
+**/*.pem
+**/credentials
+**/token*
+**/secrets.*
+**/*-secrets.*
+**/.secret
+**/secret.*
+**/.git-credentials
+**/.netrc
+**/.ssh/id_*
+**/.ssh/*.pem
+
+# Machine-local / runtime state
+**/.local/share/**
+**/.cache/**
+**/.config/pulse/**
+**/.config/omarchy/**
+**/.gitconfig.local
+**/.zsh_history
+**/.bash_history
+
+# App-generated / ignored by the repo
+**/fish_variables
+**/node_modules/**
